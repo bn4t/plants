@@ -37,6 +37,8 @@ final class Plant {
     var seasonalCareNote: String = ""
 
     var nextCareCheckDate: Date?
+    // A damp check or snooze can land on the exact same day as the estimate.
+    var checkOverrideAt: Date?
     var growthStateRaw: String = GrowthState.automatic.rawValue
     var identificationConfidence: String = "unknown"
 
@@ -118,6 +120,24 @@ final class Plant {
     var soilCheckGuidance: String {
         let trimmed = wateringTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Check the potting mix before watering" : trimmed
+    }
+
+    func updateEstimatedCheck(
+        settings: AppSettingsSnapshot,
+        calendar: Calendar = .current,
+        now: Date = .now
+    ) {
+        guard checkOverrideAt == nil else { return }
+        let prediction = CareRecommendationEngine.recommendation(
+            for: careInput(), hemisphere: settings.hemisphere, calendar: calendar, now: now
+        )
+        nextCareCheckDate = CareRecommendationEngine.reminderDate(
+            addingDays: lastWatered == nil ? 0 : prediction.predictedIntervalDays,
+            to: lastWatered ?? nextCareCheckDate ?? now,
+            hour: settings.reminderHour,
+            minute: settings.reminderMinute,
+            calendar: calendar
+        )
     }
 
     func careInput() -> CareRecommendationInput {

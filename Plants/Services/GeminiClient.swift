@@ -174,7 +174,7 @@ actor GeminiClient {
             "additionalProperties": false
         ]
 
-        let calendar = Calendar.current
+        let calendar = Calendar(identifier: .gregorian)
         let month = calendar.monthSymbols[calendar.component(.month, from: date) - 1]
         let prompt = Self.prompt(hemisphere: hemisphere, month: month)
         let payload: [String: Any] = [

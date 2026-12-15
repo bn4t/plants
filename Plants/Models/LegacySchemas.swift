@@ -154,3 +154,68 @@ enum PlantsSchemaV1_5: VersionedSchema {
         }
     }
 }
+
+// The first adaptive release saved the check date without its origin.
+enum PlantsSchemaV2: VersionedSchema {
+    static let versionIdentifier = Schema.Version(2, 0, 0)
+    static var models: [any PersistentModel.Type] { [Plant.self, CareEvent.self] }
+
+    @Model
+    final class Plant {
+        @Attribute(.unique) var id: UUID
+        var commonName: String
+        var scientificName: String
+        var createdAt: Date
+        @Attribute(.externalStorage) var photo: Data?
+        @Relationship(deleteRule: .cascade, inverse: \CareEvent.plant)
+        var events: [CareEvent] = []
+
+        var wateringIntervalDays: Int
+        var lastWatered: Date?
+        var wateringTrigger: String
+        var fertilizingIntervalDays: Int
+        var lastFertilized: Date?
+        var fertilizingNotes: String
+        var lightRequirement: String
+        var toxicityNote: String
+        var careNote: String
+        var wateringIntervalSpring: Int = 7
+        var wateringIntervalSummer: Int = 7
+        var wateringIntervalAutumn: Int = 7
+        var wateringIntervalWinter: Int = 7
+        var fertilizingPausedInWinter: Bool = true
+        var seasonalCareNote: String = ""
+        var nextCareCheckDate: Date?
+        var growthStateRaw: String = GrowthState.automatic.rawValue
+        var identificationConfidence: String = "unknown"
+
+        init(commonName: String) {
+            id = UUID()
+            self.commonName = commonName
+            scientificName = ""
+            createdAt = .now
+            wateringIntervalDays = 7
+            wateringTrigger = ""
+            fertilizingIntervalDays = 0
+            fertilizingNotes = ""
+            lightRequirement = "medium"
+            toxicityNote = ""
+            careNote = ""
+        }
+    }
+
+    @Model
+    final class CareEvent {
+        @Attribute(.unique) var id: UUID
+        var kind: String
+        var date: Date
+        var plant: Plant?
+
+        init(kind: String, date: Date, plant: Plant) {
+            id = UUID()
+            self.kind = kind
+            self.date = date
+            self.plant = plant
+        }
+    }
+}

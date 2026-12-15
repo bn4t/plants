@@ -291,7 +291,7 @@ struct AddPlantView: View {
             Section {
                 DisclosureGroup("Advanced care plan", isExpanded: $showingAdvanced) {
                     SeasonStrip(
-                        current: Season.current(hemisphere: settings.hemisphere),
+                        current: settings.season,
                         intervals: draft.seasonalWatering
                     )
                     ForEach(Season.allCases, id: \.self) { season in
@@ -303,8 +303,7 @@ struct AddPlantView: View {
                             ? "No feeding reminders"
                             : "Feed every \(draft.fertilizingInterval) days while growing",
                         value: $draft.fertilizingInterval,
-                        in: 0...120,
-                        step: 7
+                        in: 0...120
                     )
                     TextField("Feeding guidance", text: $draft.fertilizingNotes, axis: .vertical)
                     TextField("General care note", text: $draft.careNote, axis: .vertical)
@@ -455,7 +454,7 @@ struct AddPlantView: View {
     }
 
     private func save() async {
-        guard canSave else { return }
+        guard canSave, !isSaving else { return }
         isSaving = true
         defer { isSaving = false }
         let isFirstPlant = existingPlants.isEmpty
@@ -488,20 +487,14 @@ struct AddPlantView: View {
         case .anotherDate: lastWatered = lastWateredDate
         }
         plant.lastWatered = lastWatered
-        let season = Season.current(hemisphere: settings.hemisphere)
-        plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-            addingDays: lastWatered == nil ? 0 : draft.seasonalWatering.interval(for: season),
-            to: lastWatered ?? .now,
-            hour: settings.reminderHour,
-            minute: settings.reminderMinute
-        )
         modelContext.insert(plant)
         if let lastWatered {
             modelContext.insert(CareEvent(kind: .watering, date: lastWatered, plant: plant))
         }
+        plant.updateEstimatedCheck(settings: settings.snapshot)
 
         do {
-            try modelContext.save()
+            try modelContext.saveCareChanges()
             await NotificationService.shared.scheduleSoilCheck(
                 for: plant,
                 settings: settings.snapshot

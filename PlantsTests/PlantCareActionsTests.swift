@@ -19,6 +19,128 @@ final class PlantCareActionsTests: XCTestCase {
         )
     }
 
+    func testWateringImmediatelySchedulesWithTheCycleItCompletes() async throws {
+        let (_, context, plant) = try makeStore()
+        for day in [1, 5, 11, 19] {
+            _ = try await PlantCareActions.apply(
+                .dryAndWatered, to: plant, settings: settings, context: context,
+                now: date(2026, 8, day), calendar: calendar
+            )
+            if day == 11 {
+                // Two completed cycles (4 and 6 days) replace the 10-day baseline.
+                XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 16, 9))
+            }
+        }
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 25, 9))
+    }
+
+    func testBackfilledWateringPreservesMoreRecentDampOrSnoozedCheck() async throws {
+        for outcome in [CareCheckOutcome.stillDamp, .remindTomorrow] {
+            let (_, context, plant) = try makeStore()
+            _ = try await PlantCareActions.apply(
+                outcome, to: plant, settings: settings, context: context,
+                now: date(2026, 8, 20), calendar: calendar
+            )
+            let recheck = plant.nextCareCheckDate
+            let watering = date(2026, 8, 17)
+            _ = try await PlantCareActions.logCare(
+                kind: .watering, for: plant, date: watering, soilWasMoist: false,
+                settings: settings, context: context, calendar: calendar
+            )
+            XCTAssertEqual(plant.lastWatered, watering)
+            XCTAssertEqual(plant.nextCareCheckDate, recheck)
+        }
+    }
+
+    func testBackdatedWateringUsesCurrentSeasonLikeAddPlant() async throws {
+        let (_, context, plant) = try makeStore()
+        plant.wateringIntervalSpring = 12
+        plant.wateringIntervalSummer = 5
+        _ = try await PlantCareActions.logCare(
+            kind: .watering, for: plant, date: date(2026, 5, 30), soilWasMoist: false,
+            settings: settings, context: context, now: date(2026, 6, 1), calendar: calendar
+        )
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 6, 4, 9))
+    }
+
+    func testChangingHemisphereRecalculatesEstimateButPreservesCoincidentSnoozeAfterUndo() async throws {
+        let (_, context, plant) = try makeStore()
+        let south = AppSettingsSnapshot(
+            hemisphere: .southern, reminderHour: 16, reminderMinute: 0, hapticsEnabled: false
+        )
+        let now = date(2026, 8, 10)
+        plant.lastWatered = date(2026, 8, 1)
+        plant.wateringIntervalWinter = 20
+        plant.updateEstimatedCheck(settings: settings, calendar: calendar, now: now)
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 11, 9))
+        plant.updateEstimatedCheck(settings: south, calendar: calendar, now: now)
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 21, 16))
+        plant.updateEstimatedCheck(settings: settings, calendar: calendar, now: now)
+        _ = try await PlantCareActions.apply(
+            .remindTomorrow, to: plant, settings: settings, context: context, now: now, calendar: calendar
+        )
+        let receipt = try await PlantCareActions.apply(
+            .dryAndWatered, to: plant, settings: settings, context: context,
+            now: date(2026, 8, 10, 18), calendar: calendar
+        )
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 20, 9))
+        try await PlantCareActions.undo(receipt, plant: plant, settings: settings, context: context)
+        plant.updateEstimatedCheck(settings: south, calendar: calendar, now: now)
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 11, 9))
+    }
+
+    func testStaleUndoCannotEraseNewerCare() async throws {
+        let (_, context, plant) = try makeStore()
+        let first = try await PlantCareActions.apply(
+            .stillDamp, to: plant, settings: settings, context: context,
+            now: date(2026, 8, 1), calendar: calendar
+        )
+        _ = try await PlantCareActions.apply(
+            .dryAndWatered, to: plant, settings: settings, context: context,
+            now: date(2026, 8, 3), calendar: calendar
+        )
+        do {
+            try await PlantCareActions.undo(first, plant: plant, settings: settings, context: context)
+            XCTFail("Expected stale undo to be rejected")
+        } catch CareActionError.newerCare {
+            XCTAssertEqual(plant.lastWatered, date(2026, 8, 3))
+            XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 13, 9))
+            XCTAssertEqual(plant.events.count, 2)
+        }
+    }
+
+    func testSnoozingDoesNotChangeGrowthOrEnableAutomaticFeeding() async throws {
+        let (_, context, plant) = try makeStore()
+        _ = try await PlantCareActions.apply(
+            .remindTomorrow, to: plant, confirmedGrowthState: .active,
+            settings: settings, context: context, now: date(2026, 8, 1), calendar: calendar
+        )
+        XCTAssertEqual(plant.growthState, .automatic)
+        _ = try await PlantCareActions.apply(
+            .dryAndWatered, to: plant, includeFertilizer: true,
+            settings: settings, context: context, now: date(2026, 8, 2), calendar: calendar
+        )
+        XCTAssertNil(plant.lastFertilized)
+    }
+
+    func testManualDampCheckUsesObservationDateAndCannotReplaceLaterWatering() async throws {
+        let (_, context, plant) = try makeStore()
+        _ = try await PlantCareActions.logCare(
+            kind: .soilCheckDamp, for: plant, date: date(2026, 8, 20), soilWasMoist: true,
+            settings: settings, context: context, calendar: calendar
+        )
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 22, 9))
+        _ = try await PlantCareActions.apply(
+            .dryAndWatered, to: plant, settings: settings, context: context,
+            now: date(2026, 8, 21), calendar: calendar
+        )
+        _ = try await PlantCareActions.logCare(
+            kind: .soilCheckDamp, for: plant, date: date(2026, 8, 15), soilWasMoist: true,
+            settings: settings, context: context, calendar: calendar
+        )
+        XCTAssertEqual(plant.nextCareCheckDate, date(2026, 8, 31, 9))
+    }
+
     func testStillDampRecordsObservationAndReschedules() async throws {
         let (container, context, plant) = try makeStore()
         _ = container

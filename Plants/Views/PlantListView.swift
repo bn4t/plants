@@ -50,7 +50,8 @@ struct PlantListView: View {
         switch sort {
         case .nextCheck:
             return filtered.sorted {
-                recommendation(for: $0).dueDate < recommendation(for: $1).dueDate
+                ($0.nextCareCheckDate ?? settings.recommendation(for: $0).dueDate)
+                    < ($1.nextCareCheckDate ?? settings.recommendation(for: $1).dueDate)
             }
         case .name:
             return filtered.sorted {
@@ -83,7 +84,7 @@ struct PlantListView: View {
                             NavigationLink(value: plant.id) {
                                 GardenPlantCard(
                                     plant: plant,
-                                    recommendation: recommendation(for: plant)
+                                    recommendation: settings.recommendation(for: plant)
                                 )
                                 .matchedTransitionSource(id: plant.id, in: namespace)
                             }
@@ -165,18 +166,12 @@ struct PlantListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func recommendation(for plant: Plant) -> CareRecommendation {
-        CareRecommendationEngine.recommendation(
-            for: plant.careInput(),
-            hemisphere: settings.hemisphere
-        )
-    }
-
     private func delete(_ plant: Plant) {
-        NotificationService.shared.cancel(for: plant.id)
+        let id = plant.id
         modelContext.delete(plant)
         do {
-            try modelContext.save()
+            try modelContext.saveCareChanges()
+            NotificationService.shared.cancel(for: id)
             plantPendingDelete = nil
         } catch {
             errorMessage = error.localizedDescription

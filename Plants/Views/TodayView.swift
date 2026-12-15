@@ -16,35 +16,6 @@ struct TodayView: View {
     @State private var undoReceipt: CareActionReceipt?
     @State private var errorMessage: String?
 
-    private var recommendations: [(Plant, CareRecommendation)] {
-        plants
-            .map {
-                (
-                    $0,
-                    CareRecommendationEngine.recommendation(
-                        for: $0.careInput(),
-                        hemisphere: settings.hemisphere
-                    )
-                )
-            }
-            .sorted { $0.1.dueDate < $1.1.dueDate }
-    }
-
-    private var overdue: [(Plant, CareRecommendation)] {
-        recommendations.filter {
-            if case .overdue = $0.1.status { return true }
-            return false
-        }
-    }
-
-    private var today: [(Plant, CareRecommendation)] {
-        recommendations.filter { $0.1.status == .today }
-    }
-
-    private var upcoming: [(Plant, CareRecommendation)] {
-        recommendations.filter { !$0.1.status.isDue }
-    }
-
     var body: some View {
         Group {
             if plants.isEmpty {
@@ -70,8 +41,11 @@ struct TodayView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .plantCareActionCompleted)) { notification in
-            guard let receipt = notification.object as? CareActionReceipt else { return }
+        .onAppear {
+            if let receipt = NotificationService.shared.consumePendingReceipt() { undoReceipt = receipt }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .plantCareActionCompleted)) { _ in
+            guard let receipt = NotificationService.shared.consumePendingReceipt() else { return }
             withAnimation(reduceMotion ? nil : .snappy) {
                 undoReceipt = receipt
             }
@@ -110,7 +84,16 @@ struct TodayView: View {
     }
 
     private var careList: some View {
-        List {
+        let recommendations = plants.map { ($0, settings.recommendation(for: $0)) }
+            .sorted { $0.1.dueDate < $1.1.dueDate }
+        let overdue = recommendations.filter {
+            if case .overdue = $0.1.status { return true }
+            return false
+        }
+        let today = recommendations.filter { $0.1.status == .today }
+        let upcoming = recommendations.filter { !$0.1.status.isDue }
+
+        return List {
             seasonalContext
                 .listRowBackground(Color.clear)
                 .listRowInsets(.init(top: 4, leading: 16, bottom: 8, trailing: 16))
@@ -122,7 +105,7 @@ struct TodayView: View {
                 careSection("Today", systemImage: "checkmark.circle.fill", items: today)
             }
             if overdue.isEmpty && today.isEmpty {
-                allCaughtUp
+                allCaughtUp(next: upcoming.first)
             }
             if !upcoming.isEmpty {
                 careSection(
@@ -151,7 +134,7 @@ struct TodayView: View {
     }
 
     private var seasonalContext: some View {
-        let season = Season.current(hemisphere: settings.hemisphere)
+        let season = settings.season
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: season.systemImage)
                 .foregroundStyle(SeasonBadge(season: season).color)
@@ -200,7 +183,7 @@ struct TodayView: View {
         }
     }
 
-    private var allCaughtUp: some View {
+    private func allCaughtUp(next: (Plant, CareRecommendation)?) -> some View {
         Section {
             HStack(spacing: 14) {
                 Image(systemName: "checkmark.seal.fill")
@@ -209,7 +192,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("All caught up")
                         .font(.headline)
-                    if let next = upcoming.first {
+                    if let next {
                         Text("Next check: \(next.0.commonName), \(next.1.dueDate.formatted(.dateTime.month(.abbreviated).day()))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)

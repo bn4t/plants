@@ -35,6 +35,14 @@ final class AppSettings {
     static let hapticsKey = "hapticsEnabled"
     static let appearanceKey = "appearance"
 
+    var today = Calendar.current.startOfDay(for: .now)
+
+    var season: Season { Season.current(for: today, hemisphere: hemisphere) }
+
+    func recommendation(for plant: Plant) -> CareRecommendation {
+        CareRecommendationEngine.recommendation(for: plant.careInput(), hemisphere: hemisphere, now: today)
+    }
+
     var hemisphere: Hemisphere {
         didSet { defaults.set(hemisphere.rawValue, forKey: Self.hemisphereKey) }
     }

@@ -16,6 +16,13 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
     /// Plant tapped open from a notification before the UI subscribed to
     /// `plantNotificationOpened`; consumed by the shell once it appears.
     @MainActor private(set) var pendingOpenedPlantID: UUID?
+    @MainActor private var pendingReceipt: CareActionReceipt?
+
+    @MainActor
+    func consumePendingReceipt() -> CareActionReceipt? {
+        defer { pendingReceipt = nil }
+        return pendingReceipt
+    }
 
     @MainActor
     func consumePendingOpenedPlantID() -> UUID? {
@@ -82,7 +89,41 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         settings: AppSettingsSnapshot,
         now: Date = .now
     ) async {
-        await schedule(snapshot: ReminderSnapshot(plant: plant), settings: settings, now: now)
+        let id = Self.notificationIdentifier(for: plant.id)
+        let center = UNUserNotificationCenter.current()
+        guard let dueDate = plant.nextCareCheckDate,
+              let components = Self.reminderComponents(for: dueDate, settings: settings, now: now) else {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            return
+        }
+
+        let name = plant.commonName.isEmpty ? "your plant" : plant.commonName
+        let content = UNMutableNotificationContent()
+        content.title = "Check \(name)'s soil"
+        content.body = plant.soilCheckGuidance
+        content.sound = .default
+        content.categoryIdentifier = Self.soilCheckCategory
+        content.interruptionLevel = .active
+        content.userInfo = ["plantId": plant.id.uuidString]
+
+        // Adding the same identifier replaces a pending request without a cancellation gap.
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+    }
+
+    static func reminderComponents(
+        for dueDate: Date,
+        settings: AppSettingsSnapshot,
+        now: Date,
+        calendar: Calendar = .current
+    ) -> DateComponents? {
+        let reminder = CareRecommendationEngine.reminderDate(
+            addingDays: 0, to: dueDate, hour: settings.reminderHour,
+            minute: settings.reminderMinute, calendar: calendar
+        )
+        guard reminder > now else { return nil }
+        return calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder)
     }
 
     @MainActor
@@ -92,18 +133,22 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         now: Date = .now
     ) async {
         for plant in plants {
-            await schedule(snapshot: ReminderSnapshot(plant: plant), settings: settings, now: now)
+            guard !Task.isCancelled else { return }
+            if plant.modelContext != nil && !plant.isDeleted {
+                await scheduleSoilCheck(for: plant, settings: settings, now: now)
+            }
         }
     }
 
     func cancel(for plantID: UUID) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(
-            withIdentifiers: [Self.notificationIdentifier(for: plantID)]
-        )
+        let ids = [Self.notificationIdentifier(for: plantID)]
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
     }
 
     func cancelAllNotifications() {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
     func scheduleTestNotification() async throws {
@@ -111,7 +156,6 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         content.title = "Check your plant's soil"
         content.body = "Water only if the potting mix has reached the recommended dryness."
         content.sound = .default
-        content.categoryIdentifier = Self.soilCheckCategory
         let request = UNNotificationRequest(
             identifier: "test-\(UUID().uuidString)",
             content: content,
@@ -163,83 +207,28 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         }
     }
 
-    private func schedule(
-        snapshot: ReminderSnapshot,
-        settings: AppSettingsSnapshot,
-        now: Date
-    ) async {
-        let id = Self.notificationIdentifier(for: snapshot.id)
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [id])
-
-        guard let dueDate = snapshot.nextCareCheckDate, dueDate > now else {
-            return
-        }
-
-        var calendar = Calendar.current
-        calendar.timeZone = .current
-        var components = calendar.dateComponents([.year, .month, .day], from: dueDate)
-        components.hour = settings.reminderHour
-        components.minute = settings.reminderMinute
-
-        let content = UNMutableNotificationContent()
-        content.title = "Check \(snapshot.commonName)'s soil"
-        content.body = snapshot.wateringTrigger
-        content.sound = .default
-        content.categoryIdentifier = Self.soilCheckCategory
-        content.interruptionLevel = .active
-        content.userInfo = ["plantId": snapshot.id.uuidString]
-
-        do {
-            try await center.add(
-                UNNotificationRequest(
-                    identifier: id,
-                    content: content,
-                    trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-                )
-            )
-        } catch {
-            // Scheduling can legitimately fail when notifications are denied.
-        }
-    }
-
     @MainActor
     private func apply(_ outcome: CareCheckOutcome, to plantID: UUID) async {
         guard let modelContainer else { return }
-        let context = ModelContext(modelContainer)
+        let context = modelContainer.mainContext
         let descriptor = FetchDescriptor<Plant>(predicate: #Predicate<Plant> { $0.id == plantID })
         guard let plant = try? context.fetch(descriptor).first else { return }
         let settings = AppSettings().snapshot
+        guard CareRecommendationEngine.recommendation(
+            for: plant.careInput(), hemisphere: settings.hemisphere
+        ).status.isDue else { return }
         guard let receipt = try? await PlantCareActions.apply(
             outcome,
             to: plant,
             settings: settings,
             context: context
         ) else { return }
-        NotificationCenter.default.post(
-            name: .plantCareActionCompleted,
-            object: receipt,
-            userInfo: ["plantId": plantID]
-        )
+        pendingReceipt = receipt
+        NotificationCenter.default.post(name: .plantCareActionCompleted, object: nil)
     }
 
     static func notificationIdentifier(for plantID: UUID) -> String {
         "\(plantID.uuidString)-soil-check"
-    }
-
-    private struct ReminderSnapshot: Sendable {
-        let id: UUID
-        let commonName: String
-        let wateringTrigger: String
-        let nextCareCheckDate: Date?
-
-        @MainActor
-        init(plant: Plant) {
-            id = plant.id
-            commonName = plant.commonName.isEmpty ? "your plant" : plant.commonName
-            wateringTrigger = plant.soilCheckGuidance
-            nextCareCheckDate = plant.nextCareCheckDate
-        }
     }
 }
 

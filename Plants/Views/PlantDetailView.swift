@@ -33,10 +33,7 @@ struct PlantDetailView: View {
     @State private var showsBarTitle = false
 
     private var recommendation: CareRecommendation {
-        CareRecommendationEngine.recommendation(
-            for: plant.careInput(),
-            hemisphere: settings.hemisphere
-        )
+        settings.recommendation(for: plant)
     }
 
     private var heroHeight: CGFloat {
@@ -355,10 +352,11 @@ struct PlantDetailView: View {
     }
 
     private func deletePlant() {
-        NotificationService.shared.cancel(for: plant.id)
+        let id = plant.id
         modelContext.delete(plant)
         do {
-            try modelContext.save()
+            try modelContext.saveCareChanges()
+            NotificationService.shared.cancel(for: id)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
@@ -377,6 +375,7 @@ private struct ManualCareSheet: View {
     @State private var kind: CareEventKind = .watering
     @State private var date = Date.now
     @State private var soilIsMoist = false
+    @State private var isSaving = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -410,7 +409,7 @@ private struct ManualCareSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(kind == .fertilizing && !soilIsMoist)
+                        .disabled(isSaving || (kind == .fertilizing && !soilIsMoist))
                 }
             }
             .alert("Could not log care", isPresented: Binding(
@@ -425,6 +424,9 @@ private struct ManualCareSheet: View {
     }
 
     private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
         do {
             let receipt = try await PlantCareActions.logCare(
                 kind: kind,
@@ -491,8 +493,7 @@ private struct PlantEditorSheet: View {
                     Stepper(
                         fertilizerInterval == 0 ? "No reminders" : "Every \(fertilizerInterval) days",
                         value: $fertilizerInterval,
-                        in: 0...120,
-                        step: 7
+                        in: 0...120
                     )
                     Picker("Growth state", selection: $growthState) {
                         ForEach(GrowthState.allCases) { state in
@@ -543,48 +544,19 @@ private struct PlantEditorSheet: View {
     }
 
     private func save() async {
-        // If the pending check sits exactly on the baseline anchor
-        // (lastWatered + predicted interval), re-derive it after edits so
-        // changed intervals actually move the reminder. A damp/snoozed check
-        // does not match the anchor and is left alone.
-        let previousAnchor = plant.lastWatered.map {
-            CareRecommendationEngine.reminderDate(
-                addingDays: CareRecommendationEngine.recommendation(
-                    for: plant.careInput(),
-                    hemisphere: settings.hemisphere
-                ).predictedIntervalDays,
-                to: $0,
-                hour: settings.reminderHour,
-                minute: settings.reminderMinute
-            )
-        }
-        let previousCheck = plant.nextCareCheckDate
-
         plant.commonName = commonName.trimmingCharacters(in: .whitespacesAndNewlines)
         plant.scientificName = scientificName.trimmingCharacters(in: .whitespacesAndNewlines)
         plant.wateringTrigger = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
-        plant.seasonalWatering = seasonal
+        if plant.seasonalWatering != seasonal {
+            plant.seasonalWatering = seasonal
+            plant.updateEstimatedCheck(settings: settings.snapshot)
+        }
         plant.fertilizingIntervalDays = fertilizerInterval
         plant.fertilizingNotes = fertilizerNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         plant.growthState = growthState
 
-        if let previousAnchor,
-           let previousCheck,
-           abs(previousCheck.timeIntervalSince(previousAnchor)) < 2,
-           let lastWatered = plant.lastWatered {
-            plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                addingDays: CareRecommendationEngine.recommendation(
-                    for: plant.careInput(),
-                    hemisphere: settings.hemisphere
-                ).predictedIntervalDays,
-                to: lastWatered,
-                hour: settings.reminderHour,
-                minute: settings.reminderMinute
-            )
-        }
-
         do {
-            try modelContext.save()
+            try modelContext.saveCareChanges()
             await NotificationService.shared.scheduleSoilCheck(
                 for: plant,
                 settings: settings.snapshot

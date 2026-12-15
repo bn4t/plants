@@ -20,6 +20,7 @@ private enum AppSheet: Identifiable {
 
 struct AppShellView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(AppSettings.self) private var settings
     @Query private var plants: [Plant]
 
@@ -65,6 +66,12 @@ struct AppShellView: View {
                 NavigationStack { SettingsView() }
             }
         }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { settings.today = Calendar.current.startOfDay(for: .now) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            settings.today = Calendar.current.startOfDay(for: .now)
+        }
         .task {
             if let id = NotificationService.shared.consumePendingOpenedPlantID() {
                 selectedTab = .today
@@ -73,19 +80,13 @@ struct AppShellView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .plantNotificationOpened)) { notification in
             guard let id = notification.userInfo?["plantId"] as? UUID else { return }
+            _ = NotificationService.shared.consumePendingOpenedPlantID()
             selectedTab = .today
             todayPath = [id]
         }
         .onReceive(NotificationCenter.default.publisher(for: .plantCareActionCompleted)) { _ in
             selectedTab = .today
-        }
-        .onChange(of: settings.hemisphere) {
-            Task {
-                await NotificationService.shared.rescheduleAll(
-                    for: plants,
-                    settings: settings.snapshot
-                )
-            }
+            todayPath = []
         }
     }
 

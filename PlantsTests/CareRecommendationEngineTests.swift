@@ -18,12 +18,21 @@ final class CareRecommendationEngineTests: XCTestCase {
         XCTAssertEqual(Season.current(for: december, hemisphere: .southern, calendar: zurichCalendar), .summer)
     }
 
+    func testSeasonUsesLocalGregorianMonthEvenWithAnotherDisplayCalendar() {
+        var calendar = Calendar(identifier: .persian)
+        calendar.timeZone = zurichCalendar.timeZone
+        let august = date(2026, 8, 1)
+        XCTAssertEqual(Season.current(for: august, calendar: calendar), .summer)
+        XCTAssertEqual(Season.current(for: august, hemisphere: .southern, calendar: calendar), .winter)
+    }
+
     func testLearnedIntervalUsesMedianOfLastThreeCurrentSeasonCycles() {
         let events = [
+            date(2026, 5, 1),
             date(2026, 6, 1),
+            date(2026, 6, 25),
             date(2026, 6, 7),
-            date(2026, 6, 15),
-            date(2026, 6, 25)
+            date(2026, 6, 15)
         ].map { CareEventSnapshot(kind: .watering, date: $0) }
 
         let result = CareRecommendationEngine.learnedInterval(
@@ -40,12 +49,14 @@ final class CareRecommendationEngineTests: XCTestCase {
     func testLearningRequiresTwoValidCyclesAndIgnoresSameDayDuplicates() {
         let oneCycle = [date(2026, 6, 1), date(2026, 6, 8)]
             .map { CareEventSnapshot(kind: .watering, date: $0) }
-        XCTAssertNil(CareRecommendationEngine.learnedInterval(
+        let initial = CareRecommendationEngine.learnedInterval(
             from: oneCycle,
             for: .summer,
             hemisphere: .northern,
             calendar: zurichCalendar
-        ).interval)
+        )
+        XCTAssertNil(initial.interval)
+        XCTAssertEqual(initial.count, 1)
 
         let duplicates = [
             date(2026, 6, 1, 8),
@@ -101,6 +112,18 @@ final class CareRecommendationEngineTests: XCTestCase {
         XCTAssertFalse(CareRecommendationEngine.isFertilizerActive(growthState: .automatic, season: .winter))
     }
 
+    func testFertilizerIsDueOnTheLocalDayEvenBeforeThePreviousFeedingHour() {
+        let plant = Plant(commonName: "Fern", scientificName: "", wateringIntervalDays: 7,
+                          fertilizingIntervalDays: 7)
+        plant.lastFertilized = date(2026, 3, 25, 20)
+        for (now, due) in [(date(2026, 3, 31, 23), false), (date(2026, 4, 1, 8), true)] {
+            let result = CareRecommendationEngine.recommendation(
+                for: plant.careInput(), hemisphere: .northern, calendar: zurichCalendar, now: now
+            )
+            XCTAssertEqual(result.fertilizerDue, due)
+        }
+    }
+
     func testUnknownLastWateredIsDueToday() {
         let now = date(2026, 8, 23, 14)
         let recommendation = CareRecommendationEngine.recommendation(
@@ -141,6 +164,31 @@ final class CareRecommendationEngineTests: XCTestCase {
             NotificationService.notificationIdentifier(for: plantID),
             NotificationService.notificationIdentifier(for: UUID())
         )
+    }
+
+    func testReschedulingUsesNewLocalTimeBeforeDecidingWhetherTodayHasPassed() {
+        let settings = AppSettingsSnapshot(
+            hemisphere: .northern, reminderHour: 14, reminderMinute: 30, hapticsEnabled: false
+        )
+        let movedLater = NotificationService.reminderComponents(
+            for: date(2026, 6, 1, 9), settings: settings, now: date(2026, 6, 1, 12), calendar: zurichCalendar
+        )
+        XCTAssertEqual(movedLater, DateComponents(year: 2026, month: 6, day: 1, hour: 14, minute: 30))
+        XCTAssertNil(NotificationService.reminderComponents(
+            for: date(2026, 6, 1, 18), settings: settings, now: date(2026, 6, 1, 15), calendar: zurichCalendar
+        ))
+    }
+
+    func testNotificationUsesFirstValidTimeInSpringDSTGap() {
+        let settings = AppSettingsSnapshot(
+            hemisphere: .northern, reminderHour: 2, reminderMinute: 30, hapticsEnabled: false
+        )
+        let trigger = NotificationService.reminderComponents(
+            for: date(2026, 3, 29), settings: settings, now: date(2026, 3, 28), calendar: zurichCalendar
+        )
+        XCTAssertEqual(trigger?.day, 29)
+        XCTAssertEqual(trigger?.hour, 3)
+        XCTAssertEqual(trigger?.minute, 0)
     }
 
     func testDisplayStatusUsesRelativeCopyForOneWeekThenShortDate() {

@@ -238,13 +238,13 @@ struct SettingsView: View {
             }
 
             SeasonStrip(
-                current: Season.current(hemisphere: settings.hemisphere),
+                current: settings.season,
                 intervals: nil
             )
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
 
             Label(
-                Season.current(hemisphere: settings.hemisphere).indoorNote,
+                settings.season.indoorNote,
                 systemImage: "info.circle"
             )
             .font(.footnote)
@@ -303,7 +303,19 @@ struct SettingsView: View {
     }
 
     private var hemisphereBinding: Binding<Hemisphere> {
-        Binding(get: { settings.hemisphere }, set: { settings.hemisphere = $0 })
+        Binding(get: { settings.hemisphere }, set: { hemisphere in
+            let previous = settings.hemisphere
+            guard hemisphere != previous else { return }
+            settings.hemisphere = hemisphere
+            do {
+                for plant in plants { plant.updateEstimatedCheck(settings: settings.snapshot) }
+                try modelContext.saveCareChanges()
+                scheduleReminderReschedule()
+            } catch {
+                settings.hemisphere = previous
+                message = ("Could not update care plans", error.localizedDescription)
+            }
+        })
     }
 
     private var appearanceBinding: Binding<AppAppearance> {
@@ -427,7 +439,8 @@ struct SettingsView: View {
     private func deleteAllPlantData() {
         do {
             for plant in plants { modelContext.delete(plant) }
-            try modelContext.save()
+            try modelContext.saveCareChanges()
+            reminderRescheduleTask?.cancel()
             NotificationService.shared.cancelAllNotifications()
             message = (
                 title: "Plant Data Deleted",

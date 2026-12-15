@@ -15,10 +15,7 @@ struct CareCheckSheet: View {
     @State private var errorMessage: String?
 
     private var recommendation: CareRecommendation {
-        CareRecommendationEngine.recommendation(
-            for: plant.careInput(),
-            hemisphere: settings.hemisphere
-        )
+        settings.recommendation(for: plant)
     }
 
     var body: some View {
@@ -176,6 +173,7 @@ struct CareCheckSheet: View {
     }
 
     private func save(_ outcome: CareCheckOutcome) async {
+        guard !isSaving else { return }
         isSaving = true
         defer { isSaving = false }
         do {

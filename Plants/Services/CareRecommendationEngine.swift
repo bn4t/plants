@@ -64,12 +64,10 @@ enum CareRecommendationEngine {
         let wateringDates = events
             .filter { $0.kind == .watering }
             .map(\.date)
-            .sorted()
+            .sorted(by: >)
 
-        guard wateringDates.count >= 3 else { return (nil, 0) }
-
-        var intervals: [Int] = []
-        for (earlier, later) in zip(wateringDates, wateringDates.dropFirst()) {
+        var samples: [Int] = []
+        for (later, earlier) in zip(wateringDates, wateringDates.dropFirst()) {
             guard Season.current(for: later, hemisphere: hemisphere, calendar: calendar) == season else {
                 continue
             }
@@ -80,20 +78,15 @@ enum CareRecommendationEngine {
             else {
                 continue
             }
-            intervals.append(days)
+            samples.append(days)
+            if samples.count == 3 { break }
         }
 
-        let samples = Array(intervals.suffix(3))
         guard samples.count >= 2 else { return (nil, samples.count) }
-        let sorted = samples.sorted()
-        let median: Int
-        if sorted.count.isMultiple(of: 2) {
-            let upper = sorted.count / 2
-            median = Int((Double(sorted[upper - 1] + sorted[upper]) / 2).rounded())
-        } else {
-            median = sorted[sorted.count / 2]
+        if samples.count == 2 {
+            return (Int((Double(samples[0] + samples[1]) / 2).rounded()), 2)
         }
-        return (median.clamped(to: 1...60), samples.count)
+        return (samples.sorted()[1], 3)
     }
 
     static func dampRecheckDays(predictedIntervalDays: Int) -> Int {
@@ -158,10 +151,10 @@ enum CareRecommendationEngine {
     ) -> Bool {
         guard isActive, intervalDays > 0 else { return false }
         guard let lastFertilized else { return true }
-        guard let due = calendar.date(byAdding: .day, value: intervalDays, to: lastFertilized) else {
-            return false
-        }
-        return due <= now
+        let elapsed = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: lastFertilized), to: calendar.startOfDay(for: now)
+        )
+        return (elapsed.day ?? 0) >= intervalDays
     }
 }
 

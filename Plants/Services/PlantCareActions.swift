@@ -2,14 +2,28 @@ import Foundation
 import SwiftData
 import UIKit
 
+fileprivate struct CareState: Equatable, Sendable {
+    let lastWatered: Date?
+    let lastFertilized: Date?
+    let nextCareCheckDate: Date?
+    let checkOverrideAt: Date?
+    let growthState: GrowthState
+
+    init(_ plant: Plant) {
+        lastWatered = plant.lastWatered
+        lastFertilized = plant.lastFertilized
+        nextCareCheckDate = plant.nextCareCheckDate
+        checkOverrideAt = plant.checkOverrideAt
+        growthState = plant.growthState
+    }
+}
+
 struct CareActionReceipt: Identifiable, Sendable {
     let id = UUID()
     let plantID: UUID
     let insertedEventIDs: [UUID]
-    let previousLastWatered: Date?
-    let previousLastFertilized: Date?
-    let previousNextCareCheckDate: Date?
-    let previousGrowthState: GrowthState
+    fileprivate let before: CareState
+    fileprivate let after: CareState
     let message: String
 }
 
@@ -25,97 +39,42 @@ enum PlantCareActions {
         now: Date = .now,
         calendar: Calendar = .current
     ) async throws -> CareActionReceipt {
-        let previousLastWatered = plant.lastWatered
-        let previousLastFertilized = plant.lastFertilized
-        let previousNextCareCheckDate = plant.nextCareCheckDate
-        let previousGrowthState = plant.growthState
-        if let confirmedGrowthState {
-            plant.growthState = confirmedGrowthState
-        }
-
-        let recommendation = CareRecommendationEngine.recommendation(
-            for: plant.careInput(),
-            hemisphere: settings.hemisphere,
-            calendar: calendar,
-            now: now
-        )
-        var insertedEvents: [CareEvent] = []
+        let before = CareState(plant)
+        var events: [CareEvent] = []
         let message: String
+
+        func log(_ kind: CareEventKind) {
+            events.append(record(kind, for: plant, date: now, now: now,
+                                 settings: settings, context: context, calendar: calendar))
+        }
 
         switch outcome {
         case .dryAndWatered:
-            plant.lastWatered = now
-            let watering = CareEvent(kind: .watering, date: now, plant: plant)
-            context.insert(watering)
-            insertedEvents.append(watering)
-            plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                addingDays: recommendation.predictedIntervalDays,
-                to: now,
-                hour: settings.reminderHour,
-                minute: settings.reminderMinute,
-                calendar: calendar
-            )
-
-            if includeFertilizer,
-               recommendation.fertilizerDue,
-               CareRecommendationEngine.isFertilizerActive(
-                   growthState: plant.growthState,
-                   season: recommendation.season
-               ) {
-                plant.lastFertilized = now
-                let fertilizing = CareEvent(kind: .fertilizing, date: now, plant: plant)
-                context.insert(fertilizing)
-                insertedEvents.append(fertilizing)
+            if let confirmedGrowthState { plant.growthState = confirmedGrowthState }
+            log(.watering)
+            if includeFertilizer, plant.growthState == .active,
+               CareRecommendationEngine.recommendation(
+                   for: plant.careInput(), hemisphere: settings.hemisphere, calendar: calendar, now: now
+               ).fertilizerDue {
+                log(.fertilizing)
                 message = "Watering and feeding logged"
             } else {
                 message = "Watering logged"
             }
-
         case .stillDamp:
-            let damp = CareEvent(kind: .soilCheckDamp, date: now, plant: plant)
-            context.insert(damp)
-            insertedEvents.append(damp)
-            plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                addingDays: CareRecommendationEngine.dampRecheckDays(
-                    predictedIntervalDays: recommendation.predictedIntervalDays
-                ),
-                to: now,
-                hour: settings.reminderHour,
-                minute: settings.reminderMinute,
-                calendar: calendar
-            )
+            log(.soilCheckDamp)
             message = "Still damp, check moved"
-
         case .remindTomorrow:
+            plant.checkOverrideAt = now
             plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                addingDays: 1,
-                to: now,
-                hour: settings.reminderHour,
-                minute: settings.reminderMinute,
-                calendar: calendar
+                addingDays: 1, to: now, hour: settings.reminderHour,
+                minute: settings.reminderMinute, calendar: calendar
             )
             message = "Check moved to tomorrow"
         }
 
-        try context.save()
-        await NotificationService.shared.scheduleSoilCheck(
-            for: plant,
-            settings: settings,
-            now: now
-        )
-        if settings.hapticsEnabled {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        }
-
-        return CareActionReceipt(
-            plantID: plant.id,
-            insertedEventIDs: insertedEvents.map(\.id),
-            previousLastWatered: previousLastWatered,
-            previousLastFertilized: previousLastFertilized,
-            previousNextCareCheckDate: previousNextCareCheckDate,
-            previousGrowthState: previousGrowthState,
-            message: message
-        )
+        return try await save(plant, before: before, events: events, message: message,
+                              settings: settings, context: context, now: now)
     }
 
     static func logCare(
@@ -125,67 +84,81 @@ enum PlantCareActions {
         soilWasMoist: Bool,
         settings: AppSettingsSnapshot,
         context: ModelContext,
+        now: Date = .now,
         calendar: Calendar = .current
     ) async throws -> CareActionReceipt {
         if kind == .fertilizing && !soilWasMoist {
             throw CareActionError.fertilizerRequiresMoistSoil
         }
 
-        let previousLastWatered = plant.lastWatered
-        let previousLastFertilized = plant.lastFertilized
-        let previousNextCareCheckDate = plant.nextCareCheckDate
-        let previousGrowthState = plant.growthState
+        let before = CareState(plant)
+        let event = record(kind, for: plant, date: date, now: now,
+                           settings: settings, context: context, calendar: calendar)
+        return try await save(plant, before: before, events: [event],
+                              message: kind == .fertilizing ? "Feeding logged" : "Care logged",
+                              settings: settings, context: context, now: now)
+    }
+
+    private static func record(
+        _ kind: CareEventKind,
+        for plant: Plant,
+        date: Date,
+        now: Date,
+        settings: AppSettingsSnapshot,
+        context: ModelContext,
+        calendar: Calendar
+    ) -> CareEvent {
+        // Include the just-completed cycle in the estimate. Older entries only fill in history.
         let event = CareEvent(kind: kind, date: date, plant: plant)
         context.insert(event)
-
         switch kind {
         case .watering:
-            // A backfilled watering records history only — it must not regress
-            // lastWatered or re-derive the schedule from a date in the past.
-            if date > (plant.lastWatered ?? .distantPast) {
-                plant.lastWatered = date
-                let recommendation = CareRecommendationEngine.recommendation(
-                    for: plant.careInput(),
-                    hemisphere: settings.hemisphere,
-                    calendar: calendar,
-                    now: date
-                )
-                plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                    addingDays: recommendation.predictedIntervalDays,
-                    to: date,
-                    hour: settings.reminderHour,
-                    minute: settings.reminderMinute,
-                    calendar: calendar
-                )
+            guard date > (plant.lastWatered ?? .distantPast) else { break }
+            plant.lastWatered = date
+            if date >= (plant.checkOverrideAt ?? .distantPast) {
+                plant.checkOverrideAt = nil
+                plant.updateEstimatedCheck(settings: settings, calendar: calendar, now: now)
             }
         case .fertilizing:
             if date > (plant.lastFertilized ?? .distantPast) {
                 plant.lastFertilized = date
             }
         case .soilCheckDamp:
+            guard date >= (plant.lastWatered ?? .distantPast),
+                  date >= (plant.checkOverrideAt ?? .distantPast) else { break }
+            let prediction = CareRecommendationEngine.recommendation(
+                for: plant.careInput(), hemisphere: settings.hemisphere, calendar: calendar, now: date
+            )
+            plant.checkOverrideAt = date
             plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                addingDays: 1,
-                to: max(date, .now),
-                hour: settings.reminderHour,
-                minute: settings.reminderMinute,
-                calendar: calendar
+                addingDays: CareRecommendationEngine.dampRecheckDays(
+                    predictedIntervalDays: prediction.predictedIntervalDays
+                ),
+                to: date, hour: settings.reminderHour, minute: settings.reminderMinute, calendar: calendar
             )
         }
+        return event
+    }
 
-        try context.save()
-        await NotificationService.shared.scheduleSoilCheck(for: plant, settings: settings)
+    private static func save(
+        _ plant: Plant,
+        before: CareState,
+        events: [CareEvent],
+        message: String,
+        settings: AppSettingsSnapshot,
+        context: ModelContext,
+        now: Date
+    ) async throws -> CareActionReceipt {
+        try context.saveCareChanges()
+        let receipt = CareActionReceipt(
+            plantID: plant.id, insertedEventIDs: events.map(\.id),
+            before: before, after: CareState(plant), message: message
+        )
+        await NotificationService.shared.scheduleSoilCheck(for: plant, settings: settings, now: now)
         if settings.hapticsEnabled {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
-        return CareActionReceipt(
-            plantID: plant.id,
-            insertedEventIDs: [event.id],
-            previousLastWatered: previousLastWatered,
-            previousLastFertilized: previousLastFertilized,
-            previousNextCareCheckDate: previousNextCareCheckDate,
-            previousGrowthState: previousGrowthState,
-            message: kind == .fertilizing ? "Feeding logged" : "Care logged"
-        )
+        return receipt
     }
 
     static func undo(
@@ -195,25 +168,41 @@ enum PlantCareActions {
         context: ModelContext
     ) async throws {
         guard plant.id == receipt.plantID else { return }
+        guard CareState(plant) == receipt.after else { throw CareActionError.newerCare }
         for event in plant.events where receipt.insertedEventIDs.contains(event.id) {
             context.delete(event)
         }
-        plant.lastWatered = receipt.previousLastWatered
-        plant.lastFertilized = receipt.previousLastFertilized
-        plant.nextCareCheckDate = receipt.previousNextCareCheckDate
-        plant.growthState = receipt.previousGrowthState
-        try context.save()
+        plant.lastWatered = receipt.before.lastWatered
+        plant.lastFertilized = receipt.before.lastFertilized
+        plant.nextCareCheckDate = receipt.before.nextCareCheckDate
+        plant.checkOverrideAt = receipt.before.checkOverrideAt
+        plant.growthState = receipt.before.growthState
+        try context.saveCareChanges()
         await NotificationService.shared.scheduleSoilCheck(for: plant, settings: settings)
+    }
+}
+
+extension ModelContext {
+    func saveCareChanges() throws {
+        do {
+            try save()
+        } catch {
+            rollback()
+            throw error
+        }
     }
 }
 
 enum CareActionError: LocalizedError {
     case fertilizerRequiresMoistSoil
+    case newerCare
 
     var errorDescription: String? {
         switch self {
         case .fertilizerRequiresMoistSoil:
             "Water first or confirm that the potting mix is already moist before feeding."
+        case .newerCare:
+            "This plant’s care has changed since then. Undo would overwrite a newer change."
         }
     }
 }

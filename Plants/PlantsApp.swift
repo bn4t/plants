@@ -3,8 +3,8 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-enum PlantsSchemaV2: VersionedSchema {
-    static let versionIdentifier = Schema.Version(2, 0, 0)
+enum PlantsSchemaV3: VersionedSchema {
+    static let versionIdentifier = Schema.Version(3, 0, 0)
     static var models: [any PersistentModel.Type] {
         [Plant.self, CareEvent.self]
     }
@@ -12,13 +12,42 @@ enum PlantsSchemaV2: VersionedSchema {
 
 enum PlantsMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [PlantsSchemaV1.self, PlantsSchemaV1_5.self, PlantsSchemaV2.self]
+        [PlantsSchemaV1.self, PlantsSchemaV1_5.self, PlantsSchemaV2.self, PlantsSchemaV3.self]
     }
 
     static var stages: [MigrationStage] {
         [
-            .lightweight(fromVersion: PlantsSchemaV1.self, toVersion: PlantsSchemaV1_5.self),
-            .lightweight(fromVersion: PlantsSchemaV1_5.self, toVersion: PlantsSchemaV2.self)
+            .custom(fromVersion: PlantsSchemaV1.self, toVersion: PlantsSchemaV1_5.self, willMigrate: nil) { context in
+                for plant in try context.fetch(FetchDescriptor<PlantsSchemaV1_5.Plant>()) {
+                    let baseline = SeasonalWatering.derived(from: plant.wateringIntervalDays)
+                    plant.wateringIntervalSpring = baseline.spring
+                    plant.wateringIntervalSummer = baseline.summer
+                    plant.wateringIntervalAutumn = baseline.autumn
+                    plant.wateringIntervalWinter = baseline.winter
+                }
+                try context.save()
+            },
+            .lightweight(fromVersion: PlantsSchemaV1_5.self, toVersion: PlantsSchemaV2.self),
+            .custom(fromVersion: PlantsSchemaV2.self, toVersion: PlantsSchemaV3.self, willMigrate: nil) { context in
+                for plant in try context.fetch(FetchDescriptor<Plant>()) {
+                    let events = plant.careInput().events
+                    for event in events {
+                        switch event.kind {
+                        case .watering where event.date > (plant.lastWatered ?? .distantPast):
+                            plant.lastWatered = event.date
+                        case .fertilizing where event.date > (plant.lastFertilized ?? .distantPast):
+                            plant.lastFertilized = event.date
+                        default: break
+                        }
+                    }
+                    if plant.nextCareCheckDate != nil {
+                        plant.checkOverrideAt = events.filter {
+                            $0.kind == .soilCheckDamp && $0.date > (plant.lastWatered ?? .distantPast)
+                        }.map(\.date).max()
+                    }
+                }
+                try context.save()
+            }
         ]
     }
 }
@@ -35,7 +64,7 @@ final class PlantStoreController {
     }
 
     func load() {
-        let schema = Schema(versionedSchema: PlantsSchemaV2.self)
+        let schema = Schema(versionedSchema: PlantsSchemaV3.self)
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         storeURL = configuration.url
         do {
@@ -158,7 +187,7 @@ private struct StoreRecoveryView: View {
 enum AppBootstrapper {
     static func prepare(container: ModelContainer) async {
         _ = Secrets.openRouterAPIKey
-        let context = ModelContext(container)
+        let context = container.mainContext
         guard let plants = try? context.fetch(FetchDescriptor<Plant>()) else { return }
         let settings = AppSettings().snapshot
         var changed = false
@@ -170,16 +199,7 @@ enum AppBootstrapper {
                 changed = true
             }
             if plant.nextCareCheckDate == nil {
-                let recommendation = CareRecommendationEngine.recommendation(
-                    for: plant.careInput(),
-                    hemisphere: settings.hemisphere
-                )
-                plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
-                    addingDays: plant.lastWatered == nil ? 0 : recommendation.predictedIntervalDays,
-                    to: plant.lastWatered ?? .now,
-                    hour: settings.reminderHour,
-                    minute: settings.reminderMinute
-                )
+                plant.updateEstimatedCheck(settings: settings)
                 changed = true
             }
         }

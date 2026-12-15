@@ -86,7 +86,8 @@ final class PersistenceAndSecurityTests: XCTestCase {
         XCTAssertEqual(plant.photo, Data([1, 2, 3, 4]))
         XCTAssertEqual(plant.events.count, 1)
         XCTAssertEqual(plant.events.first?.kind, CareEventKind.watering.rawValue)
-        XCTAssertEqual(plant.seasonalWatering, .init(spring: 7, summer: 7, autumn: 7, winter: 7))
+        XCTAssertEqual(plant.lastWatered, Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(plant.seasonalWatering, .init(spring: 9, summer: 9, autumn: 9, winter: 9))
         XCTAssertEqual(plant.growthState, .automatic)
     }
 
@@ -127,8 +128,35 @@ final class PersistenceAndSecurityTests: XCTestCase {
         XCTAssertEqual(plant.seasonalCareNote, "Keep the valid seasonal note")
     }
 
+    func testAdaptiveSchemaPreservesDampRecheckAndGrowthState() throws {
+        let location = temporaryStoreLocation()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let damp = Date(timeIntervalSince1970: 1_780_000_000)
+        let check = damp.addingTimeInterval(2 * 86400)
+        try autoreleasepool {
+            let schema = Schema(versionedSchema: PlantsSchemaV2.self)
+            let configuration = ModelConfiguration(schema: schema, url: location.store, cloudKitDatabase: .none)
+            let container = try ModelContainer(for: schema, configurations: [configuration])
+            let context = ModelContext(container)
+            let legacy = PlantsSchemaV2.Plant(commonName: "Fern")
+            legacy.growthStateRaw = GrowthState.resting.rawValue
+            legacy.nextCareCheckDate = check
+            context.insert(legacy)
+            context.insert(PlantsSchemaV2.CareEvent(
+                kind: CareEventKind.soilCheckDamp.rawValue, date: damp, plant: legacy
+            ))
+            try context.save()
+        }
+
+        let container = try migratedContainer(at: location.store)
+        let plant = try XCTUnwrap(try container.mainContext.fetch(FetchDescriptor<Plant>()).first)
+        XCTAssertEqual(plant.growthState, .resting)
+        XCTAssertEqual(plant.nextCareCheckDate, check)
+        XCTAssertEqual(plant.checkOverrideAt, damp)
+    }
+
     private func migratedContainer(at url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: PlantsSchemaV2.self)
+        let schema = Schema(versionedSchema: PlantsSchemaV3.self)
         let configuration = ModelConfiguration(
             "MigratedFixture",
             schema: schema,

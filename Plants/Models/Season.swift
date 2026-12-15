@@ -11,7 +11,9 @@ enum Season: String, CaseIterable, Codable, Sendable {
         hemisphere: Hemisphere = .northern,
         calendar: Calendar = .current
     ) -> Season {
-        let month = calendar.component(.month, from: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let month = gregorian.component(.month, from: date)
         return switch hemisphere {
         case .northern:
             switch month {
