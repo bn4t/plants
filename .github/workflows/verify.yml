@@ -1,0 +1,18 @@
+name: Verify Plants on Simulator
+on:
+  push:
+    branches: [devin/1798056302-simulator]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          xcodebuild -version
+          xcrun simctl list devices available
+          xcodebuild -project Plants.xcodeproj -scheme Plants -destination 'platform=iOS Simulator,name=iPhone 17' test
