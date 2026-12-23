@@ -1,10 +1,15 @@
 import Security
 import SwiftData
+import UIKit
 import XCTest
 @testable import Plants
 
 @MainActor
 final class PersistenceAndSecurityTests: XCTestCase {
+    func testEmptyPhotoIsRejectedBeforeRendering() {
+        XCTAssertNil(PhotoProcessor.process(UIImage()))
+    }
+
     func testLegacyDefaultsKeyMigratesToDeviceOnlyKeychain() throws {
         let suffix = UUID().uuidString
         let suiteName = "me.bn4t.plants.tests.\(suffix)"

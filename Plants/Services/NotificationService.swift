@@ -83,18 +83,19 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         }
     }
 
+    @discardableResult
     @MainActor
     func scheduleSoilCheck(
         for plant: Plant,
         settings: AppSettingsSnapshot,
         now: Date = .now
-    ) async {
+    ) async -> Bool {
         let id = Self.notificationIdentifier(for: plant.id)
         let center = UNUserNotificationCenter.current()
         guard let dueDate = plant.nextCareCheckDate,
               let components = Self.reminderComponents(for: dueDate, settings: settings, now: now) else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
+            return true
         }
 
         let name = plant.commonName.isEmpty ? "your plant" : plant.commonName
@@ -107,9 +108,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         content.userInfo = ["plantId": plant.id.uuidString]
 
         // Adding the same identifier replaces a pending request without a cancellation gap.
-        center.removeDeliveredNotifications(withIdentifiers: [id])
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+        do {
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            return true
+        } catch {
+            return false
+        }
     }
 
     static func reminderComponents(
@@ -126,18 +132,23 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         return calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder)
     }
 
+    @discardableResult
     @MainActor
     func rescheduleAll(
         for plants: [Plant],
         settings: AppSettingsSnapshot,
         now: Date = .now
-    ) async {
+    ) async -> Bool {
+        var succeeded = true
         for plant in plants {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             if plant.modelContext != nil && !plant.isDeleted {
-                await scheduleSoilCheck(for: plant, settings: settings, now: now)
+                if !(await scheduleSoilCheck(for: plant, settings: settings, now: now)) {
+                    succeeded = false
+                }
             }
         }
+        return succeeded
     }
 
     func cancel(for plantID: UUID) {

@@ -109,6 +109,27 @@ final class PlantCareActionsTests: XCTestCase {
         }
     }
 
+    func testUndoSnoozeCannotRestoreEstimateFromBeforePlanEdit() async throws {
+        let (_, context, plant) = try makeStore()
+        let now = date(2026, 8, 10)
+        plant.lastWatered = date(2026, 8, 1)
+        plant.updateEstimatedCheck(settings: settings, calendar: calendar, now: now)
+        let receipt = try await PlantCareActions.apply(
+            .remindTomorrow, to: plant, settings: settings, context: context, now: now, calendar: calendar
+        )
+        plant.wateringIntervalSummer = 15
+        plant.updateEstimatedCheck(settings: settings, calendar: calendar, now: now)
+        try context.save()
+
+        do {
+            try await PlantCareActions.undo(receipt, plant: plant, settings: settings, context: context)
+            XCTFail("Undo would restore the old ten-day estimate")
+        } catch CareActionError.newerCare {
+            XCTAssertEqual(plant.checkOverrideAt, now)
+            XCTAssertEqual(plant.wateringIntervalSummer, 15)
+        }
+    }
+
     func testSnoozingDoesNotChangeGrowthOrEnableAutomaticFeeding() async throws {
         let (_, context, plant) = try makeStore()
         _ = try await PlantCareActions.apply(

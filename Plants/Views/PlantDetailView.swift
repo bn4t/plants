@@ -458,6 +458,7 @@ private struct PlantEditorSheet: View {
     @State private var fertilizerInterval: Int
     @State private var fertilizerNotes: String
     @State private var growthState: GrowthState
+    @State private var isSaving = false
     @State private var errorMessage: String?
 
     init(plant: Plant) {
@@ -504,6 +505,8 @@ private struct PlantEditorSheet: View {
                 }
             }
             .navigationTitle("Edit plant")
+            .disabled(isSaving)
+            .interactiveDismissDisabled(isSaving)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -511,7 +514,7 @@ private struct PlantEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(commonName.trimmingCharacters(in: .whitespaces).isEmpty
+                        .disabled(isSaving || commonName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                   || trigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -544,6 +547,9 @@ private struct PlantEditorSheet: View {
     }
 
     private func save() async {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
         plant.commonName = commonName.trimmingCharacters(in: .whitespacesAndNewlines)
         plant.scientificName = scientificName.trimmingCharacters(in: .whitespacesAndNewlines)
         plant.wateringTrigger = trigger.trimmingCharacters(in: .whitespacesAndNewlines)

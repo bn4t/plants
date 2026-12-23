@@ -40,12 +40,14 @@ private enum OpenRouterConnectionState: Equatable {
 }
 
 struct SettingsView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
     @Query(sort: \Plant.createdAt) private var plants: [Plant]
 
     @State private var connectionState: OpenRouterConnectionState = .disconnected
+    @State private var hasStoredKey = false
     @State private var manualKey = ""
     @State private var showingAdvancedKey = false
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
@@ -73,8 +75,16 @@ struct SettingsView: View {
             }
         }
         .task {
-            connectionState = Secrets.hasOpenRouterAPIKey ? .connected : .disconnected
+            hasStoredKey = Secrets.hasOpenRouterAPIKey
+            connectionState = hasStoredKey ? .connected : .disconnected
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            let previous = notificationStatus
             await refreshNotificationStatus()
+            if previous == .denied && remindersEnabled {
+                scheduleReminderReschedule()
+            }
         }
         .alert(message?.title ?? "Something Went Wrong", isPresented: Binding(
             get: { message != nil },
@@ -115,7 +125,7 @@ struct SettingsView: View {
             }
             .accessibilityElement(children: .combine)
 
-            if connectionState == .connected {
+            if hasStoredKey {
                 Button {
                     Task { await connect() }
                 } label: {
@@ -139,6 +149,7 @@ struct SettingsView: View {
                 Button(role: .destructive, action: disconnect) {
                     Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
                 }
+                .disabled(isWorking)
             } else {
                 Button {
                     Task { await connect() }
@@ -273,11 +284,19 @@ struct SettingsView: View {
         Section("Data recovery") {
             Button {
                 Task {
-                    await rescheduleAll()
-                    message = (
-                        title: "Reminders Rebuilt",
-                        text: "Soil-check reminders were rebuilt from your saved care plans."
-                    )
+                    await refreshNotificationStatus()
+                    guard remindersEnabled else {
+                        message = ("Reminders Off", "Enable reminders before rebuilding them.")
+                        return
+                    }
+                    if await rescheduleAll() {
+                        message = (
+                            title: "Reminders Rebuilt",
+                            text: "Soil-check reminders were rebuilt from your saved care plans."
+                        )
+                    } else {
+                        message = ("Rebuild Incomplete", "Some reminders could not be scheduled. Try again.")
+                    }
                 }
             } label: {
                 Label("Rebuild Reminders", systemImage: "arrow.clockwise")
@@ -368,9 +387,10 @@ struct SettingsView: View {
         defer { isWorking = false }
         do {
             try await authService.connect()
+            hasStoredKey = true
             connectionState = .connected
         } catch OpenRouterConnectionError.cancelled {
-            connectionState = Secrets.hasOpenRouterAPIKey ? .connected : .disconnected
+            connectionState = hasStoredKey ? .connected : .disconnected
         } catch {
             connectionState = .problem(error.localizedDescription)
         }
@@ -391,6 +411,7 @@ struct SettingsView: View {
         defer { isWorking = false }
         do {
             try await authService.validateAndStore(key: manualKey)
+            hasStoredKey = true
             manualKey = ""
             showingAdvancedKey = false
             connectionState = .connected
@@ -402,6 +423,7 @@ struct SettingsView: View {
     private func disconnect() {
         do {
             try Secrets.clearOpenRouterAPIKey()
+            hasStoredKey = false
             connectionState = .disconnected
             manualKey = ""
         } catch {
@@ -416,7 +438,12 @@ struct SettingsView: View {
         notificationStatus = await NotificationService.shared.authorizationStatus()
     }
 
-    private func rescheduleAll() async {
+    private var remindersEnabled: Bool {
+        [.authorized, .provisional, .ephemeral].contains(notificationStatus)
+    }
+
+    @discardableResult
+    private func rescheduleAll() async -> Bool {
         await NotificationService.shared.rescheduleAll(
             for: plants,
             settings: settings.snapshot
