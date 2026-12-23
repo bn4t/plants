@@ -14,5 +14,7 @@ jobs:
           persist-credentials: false
       - run: |
           xcodebuild -version
+          brew list xcodegen || brew install xcodegen
+          xcodegen generate
           xcrun simctl list devices available
-          xcodebuild -project Plants.xcodeproj -scheme Plants -destination 'platform=iOS Simulator,name=iPhone 17' test
+          xcodebuild -project Plants.xcodeproj -scheme Plants -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled NO test

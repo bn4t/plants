@@ -47,15 +47,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: me.bn4t.plants.tests
         GENERATE_INFOPLIST_FILE: YES
 
+  PlantsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PlantsUITests]
+    dependencies:
+      - target: Plants
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.bn4t.plants.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Plants
+
 schemes:
   Plants:
     build:
       targets:
         Plants: all
         PlantsTests: [test]
+        PlantsUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - PlantsTests
+        - PlantsUITests
