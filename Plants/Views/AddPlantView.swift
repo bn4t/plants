@@ -61,10 +61,15 @@ struct AddPlantView: View {
                     switch step {
                     case .choosePhoto:
                         photoChooser
+                            .task(id: selectedPhotoItem) {
+                                guard let item = selectedPhotoItem else { return }
+                                await loadPhoto(item)
+                            }
                     case .connect(let photo):
                         connectionPrompt(photo: photo)
                     case .identifying(let photo):
                         identifying(photo: photo)
+                            .task { await identify(photo: photo) }
                     case .failed(let photo, let message):
                         failure(photo: photo, message: message)
                     case .confirm:
@@ -76,11 +81,13 @@ struct AddPlantView: View {
             }
         }
         .background(BotanicalTheme.background)
+        .disabled(isSaving)
         .navigationTitle("Add Plant")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", action: cancel)
+                    .disabled(isSaving)
             }
             if case .confirm = step {
                 ToolbarItem(placement: .confirmationAction) {
@@ -89,10 +96,6 @@ struct AddPlantView: View {
                         .disabled(!canSave || isSaving)
                 }
             }
-        }
-        .onChange(of: selectedPhotoItem) { _, item in
-            guard let item else { return }
-            Task { await loadPhoto(item) }
         }
         .onChange(of: capturedImage) { _, image in
             guard let image else { return }
@@ -206,6 +209,7 @@ struct AddPlantView: View {
                     Label("Enter details manually", systemImage: "square.and.pencil")
                 }
                 .buttonStyle(.glass)
+                .disabled(isConnecting)
             }
         }
     }
@@ -324,7 +328,7 @@ struct AddPlantView: View {
                 Text(message)
             } actions: {
                 Button {
-                    Task { await identify(photo: photo) }
+                    step = .identifying(photo)
                 } label: {
                     Label("Try Again", systemImage: "arrow.clockwise")
                 }
@@ -402,8 +406,12 @@ struct AddPlantView: View {
             else {
                 throw AddPlantError.unreadablePhoto
             }
-            await MainActor.run { use(image) }
+            guard !Task.isCancelled, selectedPhotoItem == item, case .choosePhoto = step else { return }
+            selectedPhotoItem = nil
+            use(image)
         } catch {
+            guard !Task.isCancelled, selectedPhotoItem == item, case .choosePhoto = step else { return }
+            selectedPhotoItem = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -414,7 +422,7 @@ struct AddPlantView: View {
             return
         }
         if Secrets.hasOpenRouterAPIKey {
-            Task { await identify(photo: data) }
+            step = .identifying(data)
         } else {
             step = .connect(data)
         }
@@ -425,7 +433,7 @@ struct AddPlantView: View {
         defer { isConnecting = false }
         do {
             try await authService.connect()
-            await identify(photo: photo)
+            step = .identifying(photo)
         } catch OpenRouterConnectionError.cancelled {
             return
         } catch {
@@ -434,7 +442,6 @@ struct AddPlantView: View {
     }
 
     private func identify(photo: Data) async {
-        step = .identifying(photo)
         do {
             let result = try await GeminiClient.shared.identify(
                 imageJPEG: photo,

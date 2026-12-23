@@ -8,8 +8,12 @@ fileprivate struct CareState: Equatable, Sendable {
     let nextCareCheckDate: Date?
     let checkOverrideAt: Date?
     let growthState: GrowthState
+    let seasonalWatering: SeasonalWatering
+    let hemisphere: Hemisphere
 
-    init(_ plant: Plant) {
+    init(_ plant: Plant, settings: AppSettingsSnapshot) {
+        seasonalWatering = plant.seasonalWatering
+        hemisphere = settings.hemisphere
         lastWatered = plant.lastWatered
         lastFertilized = plant.lastFertilized
         nextCareCheckDate = plant.nextCareCheckDate
@@ -39,7 +43,7 @@ enum PlantCareActions {
         now: Date = .now,
         calendar: Calendar = .current
     ) async throws -> CareActionReceipt {
-        let before = CareState(plant)
+        let before = CareState(plant, settings: settings)
         var events: [CareEvent] = []
         let message: String
 
@@ -91,7 +95,7 @@ enum PlantCareActions {
             throw CareActionError.fertilizerRequiresMoistSoil
         }
 
-        let before = CareState(plant)
+        let before = CareState(plant, settings: settings)
         let event = record(kind, for: plant, date: date, now: now,
                            settings: settings, context: context, calendar: calendar)
         return try await save(plant, before: before, events: [event],
@@ -152,7 +156,7 @@ enum PlantCareActions {
         try context.saveCareChanges()
         let receipt = CareActionReceipt(
             plantID: plant.id, insertedEventIDs: events.map(\.id),
-            before: before, after: CareState(plant), message: message
+            before: before, after: CareState(plant, settings: settings), message: message
         )
         await NotificationService.shared.scheduleSoilCheck(for: plant, settings: settings, now: now)
         if settings.hapticsEnabled {
@@ -168,7 +172,7 @@ enum PlantCareActions {
         context: ModelContext
     ) async throws {
         guard plant.id == receipt.plantID else { return }
-        guard CareState(plant) == receipt.after else { throw CareActionError.newerCare }
+        guard CareState(plant, settings: settings) == receipt.after else { throw CareActionError.newerCare }
         for event in plant.events where receipt.insertedEventIDs.contains(event.id) {
             context.delete(event)
         }

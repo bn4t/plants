@@ -5,6 +5,7 @@ enum PhotoProcessor {
     static func process(_ image: UIImage) -> Data? {
         let maxDimension: CGFloat = 1024
         let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
         let scale = min(1, maxDimension / max(size.width, size.height))
         let targetSize = CGSize(width: size.width * scale, height: size.height * scale)
 

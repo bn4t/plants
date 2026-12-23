@@ -89,6 +89,7 @@ final class PlantStoreController {
                 try fileManager.removeItem(at: url)
             }
         }
+        NotificationService.shared.cancelAllNotifications()
         load()
     }
 }
