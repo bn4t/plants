@@ -33,10 +33,12 @@
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSCameraUsageDescription</key>
-    <string>Used to photograph a plant for identification and its adaptive care plan.</string>
+    <string>Used to photograph a plant for identification or a watering check.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Used to choose a plant photo for identification and its adaptive care plan.</string>
     <key>UIApplicationSceneManifest</key>
@@ -46,6 +48,13 @@
     </dict>
     <key>UILaunchScreen</key>
     <dict/>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
