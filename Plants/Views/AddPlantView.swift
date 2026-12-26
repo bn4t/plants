@@ -153,6 +153,13 @@ struct AddPlantView: View {
                     .multilineTextAlignment(.center)
             }
 
+            if ChatGPT.shared.connected {
+                Link("Identify using ChatGPT plan · Manage usage", destination: ChatGPT.usageURL)
+                    .font(.footnote)
+            } else if Secrets.hasOpenRouterAPIKey {
+                Text("Photos are sent to OpenRouter for identification.").font(.footnote).foregroundStyle(.secondary)
+            }
+
             PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                 Label("Choose Photo", systemImage: "photo.on.rectangle")
                     .frame(maxWidth: .infinity)
@@ -188,8 +195,21 @@ struct AddPlantView: View {
             ContentUnavailableView {
                 Label("Connect for plant identification", systemImage: "sparkles")
             } description: {
-                Text("Sign in to OpenRouter once. Plants receives a user-controlled key securely, with no copy and paste.")
+                Text("Sign in to send this photo for identification, or enter the details yourself.")
             } actions: {
+                Button("Continue with ChatGPT") {
+                    Task {
+                        isConnecting = true
+                        defer { isConnecting = false }
+                        do {
+                            try await ChatGPT.shared.connect()
+                            step = .identifying(photo)
+                        } catch OpenRouterConnectionError.cancelled {
+                        } catch { errorMessage = error.localizedDescription }
+                    }
+                }
+                .buttonStyle(.glassProminent)
+                .disabled(isConnecting)
                 Button {
                     Task { await connectAndIdentify(photo: photo) }
                 } label: {
@@ -199,7 +219,7 @@ struct AddPlantView: View {
                         Label("Connect OpenRouter", systemImage: "person.crop.circle.badge.checkmark")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glass)
                 .disabled(isConnecting)
 
                 Button {
@@ -421,7 +441,7 @@ struct AddPlantView: View {
             errorMessage = AddPlantError.unreadablePhoto.localizedDescription
             return
         }
-        if Secrets.hasOpenRouterAPIKey {
+        if ChatGPT.shared.connected || Secrets.hasOpenRouterAPIKey {
             step = .identifying(data)
         } else {
             step = .connect(data)
@@ -443,10 +463,18 @@ struct AddPlantView: View {
 
     private func identify(photo: Data) async {
         do {
-            let result = try await GeminiClient.shared.identify(
-                imageJPEG: photo,
-                hemisphere: settings.hemisphere
-            )
+            let result: PlantIdentification
+            if ChatGPT.shared.connected {
+                let json = try await ChatGPT.shared.inspect(
+                    photo: photo,
+                    prompt: GeminiClient.prompt(hemisphere: settings.hemisphere, month: Date.now.formatted(.dateTime.month(.wide))),
+                    schema: GeminiClient.schema
+                )
+                result = try GeminiClient.decodeIdentification(json)
+            } else {
+                result = try await GeminiClient.shared.identify(imageJPEG: photo, hemisphere: settings.hemisphere)
+            }
+            try Task.checkCancellation()
             draft = PlantDraft(identification: result)
             didIdentify = true
             step = .confirm(photo)

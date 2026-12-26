@@ -216,7 +216,7 @@ final class PlantCareActionsTests: XCTestCase {
             calendar: calendar
         )
 
-        XCTAssertEqual(plant.growthState, .active)
+        XCTAssertEqual(plant.growthState, .automatic)
         XCTAssertEqual(plant.lastWatered, now)
         XCTAssertEqual(plant.lastFertilized, now)
         XCTAssertEqual(Set(plant.events.map(\.kind)), Set([

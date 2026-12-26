@@ -5,6 +5,16 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "me.bn4t.plants.oauth-callback")
     private let lock = NSLock()
 
+    private let host: String
+    private let path: String
+    private let expectedState: String?
+
+    init(chatGPTState: String? = nil) {
+        host = chatGPTState == nil ? "localhost" : "127.0.0.1"
+        path = chatGPTState == nil ? "/openrouter/callback" : "/auth/callback"
+        expectedState = chatGPTState
+    }
+
     private var listener: NWListener?
     private var port: NWEndpoint.Port?
     private var readyContinuation: CheckedContinuation<URL, Error>?
@@ -16,7 +26,12 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
     func start() async throws -> URL {
         let listener: NWListener
         do {
-            listener = try NWListener(using: .tcp, on: .any)
+            let parameters = NWParameters.tcp
+            parameters.requiredInterfaceType = .loopback
+            if expectedState != nil {
+                parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            }
+            listener = try NWListener(using: parameters)
         } catch {
             throw OpenRouterConnectionError.callbackServerFailed
         }
@@ -30,7 +45,7 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
                     return
                 }
                 self.port = port
-                let url = URL(string: "http://localhost:\(port.rawValue)/openrouter/callback")!
+                let url = URL(string: "http://\(host):\(port.rawValue)\(path)")!
                 completeReady(.success(url))
             case .failed:
                 completeReady(.failure(OpenRouterConnectionError.callbackServerFailed))
@@ -147,6 +162,7 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
             guard let self else { return }
             var accumulated = buffer
             if let data { accumulated.append(data) }
+            guard accumulated.count <= 65_536 else { connection.cancel(); return }
             if accumulated.range(of: Data("\r\n\r\n".utf8)) != nil || isComplete || error != nil {
                 handleRequest(accumulated, on: connection)
             } else {
@@ -161,20 +177,22 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
               firstLine.hasPrefix("GET "),
               let target = firstLine.split(separator: " ").dropFirst().first,
               let port,
-              let url = URL(string: "http://localhost:\(port.rawValue)\(target)")
+              target.hasPrefix("/"),
+              let url = URL(string: "http://\(host):\(port.rawValue)\(target)")
         else {
             sendResponse(status: "400 Bad Request", message: "The sign-in callback could not be read.", on: connection)
             return
         }
 
-        guard url.path == "/openrouter/callback" else {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard url.path == path, expectedState == nil || items.filter({ $0.name == "state" }).map(\.value) == [expectedState] else {
             sendResponse(status: "404 Not Found", message: "Callback not found.", on: connection)
             return
         }
 
         sendResponse(
             status: "200 OK",
-            message: "OpenRouter is connected. You can return to Plants.",
+            message: "Return to Plants to finish signing in.",
             on: connection
         )
         finish(.success(url))
@@ -191,7 +209,7 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
         <body><h1>Plants</h1><p>\(escapedMessage)</p></body></html>
         """
         let bodyData = Data(body.utf8)
-        let headers = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+        let headers = "HTTP/1.1 \(status)\r\nCache-Control: no-store\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
         var response = Data(headers.utf8)
         response.append(bodyData)
         connection.send(content: response, completion: .contentProcessed { _ in

@@ -144,36 +144,7 @@ actor GeminiClient {
         hemisphere: Hemisphere,
         date: Date
     ) throws -> URLRequest {
-        let schema: [String: Any] = [
-            "type": "object",
-            "properties": [
-                "scientific_name": ["type": "string"],
-                "common_name": ["type": "string"],
-                "confidence": ["type": "string", "enum": ["high", "medium", "low"]],
-                "watering_trigger": ["type": "string"],
-                "watering_interval_spring": ["type": "integer", "minimum": 1, "maximum": 60],
-                "watering_interval_summer": ["type": "integer", "minimum": 1, "maximum": 60],
-                "watering_interval_autumn": ["type": "integer", "minimum": 1, "maximum": 60],
-                "watering_interval_winter": ["type": "integer", "minimum": 1, "maximum": 60],
-                "fertilizing_interval_days_growing_season": ["type": "integer", "minimum": 0, "maximum": 120],
-                "fertilizing_notes": ["type": "string"],
-                "light_requirement": [
-                    "type": "string",
-                    "enum": ["low", "medium", "bright_indirect", "direct_sun"]
-                ],
-                "toxicity_note": ["type": "string"],
-                "care_note": ["type": "string"]
-            ],
-            "required": [
-                "scientific_name", "common_name", "confidence", "watering_trigger",
-                "watering_interval_spring", "watering_interval_summer",
-                "watering_interval_autumn", "watering_interval_winter",
-                "fertilizing_interval_days_growing_season", "fertilizing_notes",
-                "light_requirement", "toxicity_note", "care_note"
-            ],
-            "additionalProperties": false
-        ]
-
+        let schema = Self.schema
         let calendar = Calendar(identifier: .gregorian)
         let month = calendar.monthSymbols[calendar.component(.month, from: date) - 1]
         let prompt = Self.prompt(hemisphere: hemisphere, month: month)
@@ -239,6 +210,10 @@ actor GeminiClient {
             throw GeminiError.emptyResponse
         }
 
+        return try Self.decodeIdentification(content)
+    }
+
+    static func decodeIdentification(_ content: String) throws -> PlantIdentification {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let result = try? decoder.decode(PlantIdentification.self, from: Data(content.utf8)) else {
@@ -267,7 +242,39 @@ actor GeminiClient {
         let choices: [Choice]
     }
 
-    private static func prompt(hemisphere: Hemisphere, month: String) -> String {
+    static var schema: [String: Any] {
+        [
+            "type": "object",
+            "properties": [
+                "scientific_name": ["type": "string"],
+                "common_name": ["type": "string"],
+                "confidence": ["type": "string", "enum": ["high", "medium", "low"]],
+                "watering_trigger": ["type": "string"],
+                "watering_interval_spring": ["type": "integer", "minimum": 1, "maximum": 60],
+                "watering_interval_summer": ["type": "integer", "minimum": 1, "maximum": 60],
+                "watering_interval_autumn": ["type": "integer", "minimum": 1, "maximum": 60],
+                "watering_interval_winter": ["type": "integer", "minimum": 1, "maximum": 60],
+                "fertilizing_interval_days_growing_season": ["type": "integer", "minimum": 0, "maximum": 120],
+                "fertilizing_notes": ["type": "string"],
+                "light_requirement": [
+                    "type": "string",
+                    "enum": ["low", "medium", "bright_indirect", "direct_sun"]
+                ],
+                "toxicity_note": ["type": "string"],
+                "care_note": ["type": "string"]
+            ],
+            "required": [
+                "scientific_name", "common_name", "confidence", "watering_trigger",
+                "watering_interval_spring", "watering_interval_summer",
+                "watering_interval_autumn", "watering_interval_winter",
+                "fertilizing_interval_days_growing_season", "fertilizing_notes",
+                "light_requirement", "toxicity_note", "care_note"
+            ],
+            "additionalProperties": false
+        ]
+    }
+
+    static func prompt(hemisphere: Hemisphere, month: String) -> String {
         """
         Identify the houseplant in the photo and return concise, practical indoor care guidance.
 

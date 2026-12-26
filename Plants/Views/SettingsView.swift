@@ -62,6 +62,7 @@ struct SettingsView: View {
             remindersSection
             environmentSection
             appearanceSection
+            ChatGPTSection()
             openRouterSection
             dataSection
             aboutSection
@@ -98,7 +99,7 @@ struct SettingsView: View {
             Button("Delete", role: .destructive, action: deleteAllPlantData)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently removes every plant, photo, and care-history entry from this device. Your OpenRouter connection is kept.")
+            Text("This permanently removes every plant, photo, and care-history entry from this device. Your sign-ins are kept.")
         }
     }
 
@@ -117,7 +118,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Plant identification through OpenRouter")
+                        Text(ChatGPT.shared.connected ? "ChatGPT is used while connected" : "Plant identification only")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -178,7 +179,7 @@ struct SettingsView: View {
                 .disabled(manualKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
             }
         } header: {
-            Text("Plant identification")
+            Text("OpenRouter")
         } footer: {
             Text("Connect opens a private system sign-in session. The resulting key is validated, stored in this device's Keychain, and never displayed in full.")
         }

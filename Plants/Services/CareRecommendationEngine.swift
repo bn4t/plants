@@ -31,7 +31,8 @@ enum CareRecommendationEngine {
         let fertilizerDue = isFertilizerDue(
             lastFertilized: input.lastFertilized,
             intervalDays: input.fertilizingIntervalDays,
-            isActive: fertilizerActive,
+            // Offer a growth check even in winter. A due interval alone never logs feed.
+            isActive: input.growthState != .resting,
             calendar: calendar,
             now: now
         )

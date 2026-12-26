@@ -40,11 +40,18 @@ struct PlantHistoryView: View {
                 Text(event.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let note = event.observation {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
+            if let photo = event.photo {
+                PlantPhotoView(photoData: photo, cornerRadius: 10)
+                    .frame(width: 68, height: 68)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title(for: kind)), \(event.date.formatted(date: .long, time: .shortened))")
+        .accessibilityElement(children: .combine)
+
     }
 
     private func title(for kind: CareEventKind?) -> String {

@@ -3,8 +3,8 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-enum PlantsSchemaV3: VersionedSchema {
-    static let versionIdentifier = Schema.Version(3, 0, 0)
+enum PlantsSchemaV4: VersionedSchema {
+    static let versionIdentifier = Schema.Version(4, 0, 0)
     static var models: [any PersistentModel.Type] {
         [Plant.self, CareEvent.self]
     }
@@ -12,7 +12,7 @@ enum PlantsSchemaV3: VersionedSchema {
 
 enum PlantsMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [PlantsSchemaV1.self, PlantsSchemaV1_5.self, PlantsSchemaV2.self, PlantsSchemaV3.self]
+        [PlantsSchemaV1.self, PlantsSchemaV1_5.self, PlantsSchemaV2.self, PlantsSchemaV3.self, PlantsSchemaV4.self]
     }
 
     static var stages: [MigrationStage] {
@@ -29,8 +29,11 @@ enum PlantsMigrationPlan: SchemaMigrationPlan {
             },
             .lightweight(fromVersion: PlantsSchemaV1_5.self, toVersion: PlantsSchemaV2.self),
             .custom(fromVersion: PlantsSchemaV2.self, toVersion: PlantsSchemaV3.self, willMigrate: nil) { context in
-                for plant in try context.fetch(FetchDescriptor<Plant>()) {
-                    let events = plant.careInput().events
+                for plant in try context.fetch(FetchDescriptor<PlantsSchemaV3.Plant>()) {
+                    let events = plant.events.compactMap { event -> CareEventSnapshot? in
+                        guard let kind = CareEventKind(rawValue: event.kind) else { return nil }
+                        return CareEventSnapshot(kind: kind, date: event.date)
+                    }
                     for event in events {
                         switch event.kind {
                         case .watering where event.date > (plant.lastWatered ?? .distantPast):
@@ -47,7 +50,8 @@ enum PlantsMigrationPlan: SchemaMigrationPlan {
                     }
                 }
                 try context.save()
-            }
+            },
+            .lightweight(fromVersion: PlantsSchemaV3.self, toVersion: PlantsSchemaV4.self)
         ]
     }
 }
@@ -64,7 +68,7 @@ final class PlantStoreController {
     }
 
     func load() {
-        let schema = Schema(versionedSchema: PlantsSchemaV3.self)
+        let schema = Schema(versionedSchema: PlantsSchemaV4.self)
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         storeURL = configuration.url
         do {

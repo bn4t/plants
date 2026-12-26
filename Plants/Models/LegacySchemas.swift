@@ -219,3 +219,80 @@ enum PlantsSchemaV2: VersionedSchema {
         }
     }
 }
+
+enum PlantsSchemaV3: VersionedSchema {
+    static let versionIdentifier = Schema.Version(3, 0, 0)
+    static var models: [any PersistentModel.Type] { [Plant.self, CareEvent.self] }
+
+    @Model
+    final class Plant {
+        @Attribute(.unique) var id: UUID
+        var commonName: String
+        var scientificName: String
+        var createdAt: Date
+
+        @Attribute(.externalStorage) var photo: Data?
+
+        @Relationship(deleteRule: .cascade, inverse: \CareEvent.plant)
+        var events: [CareEvent] = []
+
+        // Kept for compatibility with the first shipped schema.
+        var wateringIntervalDays: Int
+        var lastWatered: Date?
+        var wateringTrigger: String
+
+        var fertilizingIntervalDays: Int
+        var lastFertilized: Date?
+        var fertilizingNotes: String
+
+        var lightRequirement: String
+        var toxicityNote: String
+        var careNote: String
+
+        // Species-level starting points. Observed watering cycles supersede these.
+        var wateringIntervalSpring: Int = 7
+        var wateringIntervalSummer: Int = 7
+        var wateringIntervalAutumn: Int = 7
+        var wateringIntervalWinter: Int = 7
+
+        // Kept so stores produced by the in-progress seasonal redesign remain readable.
+        var fertilizingPausedInWinter: Bool = true
+        var seasonalCareNote: String = ""
+
+        var nextCareCheckDate: Date?
+        // A damp check or snooze can land on the exact same day as the estimate.
+        var checkOverrideAt: Date?
+        var growthStateRaw: String = GrowthState.automatic.rawValue
+        var identificationConfidence: String = "unknown"
+
+        init(commonName: String) {
+            id = UUID()
+            self.commonName = commonName
+            scientificName = ""
+            createdAt = .now
+            wateringIntervalDays = 7
+            wateringTrigger = ""
+            fertilizingIntervalDays = 30
+            fertilizingNotes = ""
+            lightRequirement = ""
+            toxicityNote = ""
+            careNote = ""
+        }
+    }
+
+    @Model
+    final class CareEvent {
+        @Attribute(.unique) var id: UUID
+        var kind: String
+        var date: Date
+        var plant: Plant?
+
+        init(id: UUID = UUID(), kind: CareEventKind, date: Date = .now, plant: Plant? = nil) {
+            self.id = id
+            self.kind = kind.rawValue
+            self.date = date
+            self.plant = plant
+        }
+    }
+
+}

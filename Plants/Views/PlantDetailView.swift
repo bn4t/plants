@@ -210,6 +210,8 @@ struct PlantDetailView: View {
                     .fontWeight(.semibold)
             }
             .font(.subheadline)
+            Text("Next soil check · \(recommendation.dueDate.formatted(date: .abbreviated, time: .omitted))")
+                .font(.subheadline.weight(.medium))
             Text(recommendation.reason)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -243,6 +245,12 @@ struct PlantDetailView: View {
             }
             .contentSurface()
             .padding(.horizontal, 16)
+        } else {
+            Label("Feeding reminders are off. Set an interval in Edit Plant.", systemImage: "leaf")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .contentSurface()
+                .padding(.horizontal, 16)
         }
     }
 
@@ -300,9 +308,14 @@ struct PlantDetailView: View {
         if !recommendation.fertilizerActive && plant.growthState == .resting {
             "Paused while resting"
         } else if recommendation.fertilizerDue {
-            "Due with the next suitable watering"
+            recommendation.fertilizerActive
+                ? "Due at the next watering if you see new growth."
+                : "Winter pause · Confirm new growth when watering to feed."
+        } else if let last = plant.lastFertilized,
+                  let next = Calendar.current.date(byAdding: .day, value: plant.fertilizingIntervalDays, to: last) {
+            "Next feeding check from \(next.formatted(date: .abbreviated, time: .omitted))"
         } else {
-            "Not currently due"
+            "Check at the next watering"
         }
     }
 

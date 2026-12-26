@@ -7,6 +7,8 @@ final class CareEvent {
     var kind: String
     var date: Date
     var plant: Plant?
+    @Attribute(.externalStorage) var photo: Data?
+    var observation: String?
 
     init(id: UUID = UUID(), kind: CareEventKind, date: Date = .now, plant: Plant? = nil) {
         self.id = id

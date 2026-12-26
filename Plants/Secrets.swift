@@ -67,7 +67,7 @@ struct KeychainCredentialStore: @unchecked Sendable {
         ]
     }
 
-    private func read() -> String? {
+    func read() -> String? {
         var query = baseQuery
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -138,7 +138,7 @@ enum KeychainError: LocalizedError {
         switch self {
         case .status(let status):
             let message = SecCopyErrorMessageString(status, nil) as String? ?? "Unknown Keychain error"
-            return "Could not securely store the OpenRouter key: \(message)"
+            return "Could not save credentials in Keychain: \(message)"
         }
     }
 }

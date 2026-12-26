@@ -161,7 +161,7 @@ final class PersistenceAndSecurityTests: XCTestCase {
     }
 
     private func migratedContainer(at url: URL) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: PlantsSchemaV3.self)
+        let schema = Schema(versionedSchema: PlantsSchemaV4.self)
         let configuration = ModelConfiguration(
             "MigratedFixture",
             schema: schema,

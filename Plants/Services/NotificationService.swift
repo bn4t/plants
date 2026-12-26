@@ -101,7 +101,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         let name = plant.commonName.isEmpty ? "your plant" : plant.commonName
         let content = UNMutableNotificationContent()
         content.title = "Check \(name)'s soil"
-        content.body = plant.soilCheckGuidance
+        content.body = Self.reminderBody(for: plant, settings: settings, on: dueDate)
         content.sound = .default
         content.categoryIdentifier = Self.soilCheckCategory
         content.interruptionLevel = .active
@@ -116,6 +116,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         } catch {
             return false
         }
+    }
+
+    static func reminderBody(for plant: Plant, settings: AppSettingsSnapshot, on date: Date) -> String {
+        let plan = CareRecommendationEngine.recommendation(
+            for: plant.careInput(), hemisphere: settings.hemisphere, now: date
+        )
+        guard plan.fertilizerDue else { return plant.soilCheckGuidance }
+        return "Check for new growth before feeding. Open Plants to log it with watering. " + plant.soilCheckGuidance
     }
 
     static func reminderComponents(

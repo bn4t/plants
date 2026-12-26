@@ -9,8 +9,7 @@ struct CareCheckSheet: View {
     let plant: Plant
     let onCompleted: (CareActionReceipt) -> Void
 
-    @State private var includeFertilizer = false
-    @State private var confirmedGrowth: GrowthState = .automatic
+    @State private var watering = false
     @State private var isSaving = false
     @State private var errorMessage: String?
 
@@ -49,11 +48,13 @@ struct CareCheckSheet: View {
                     .accessibilityElement(children: .combine)
 
                     Button {
-                        Task { await save(.dryAndWatered) }
+                        watering = true
                     } label: {
                         outcomeLabel(
                             .dryAndWatered,
-                            subtitle: "Log watering and learn this plant's rhythm"
+                            subtitle: recommendation.fertilizerDue
+                                ? "Review feeding and add a photo"
+                                : "Add an optional photo and save"
                         )
                     }
                     .buttonStyle(.borderedProminent)
@@ -85,26 +86,6 @@ struct CareCheckSheet: View {
                     Text("What does the potting mix feel like?")
                 }
 
-                if recommendation.fertilizerDue {
-                    Section("Feeding") {
-                        if plant.growthState == .automatic {
-                            Picker("Visible growth", selection: $confirmedGrowth) {
-                                Text("Not sure").tag(GrowthState.automatic)
-                                Text("Actively growing").tag(GrowthState.active)
-                                Text("Resting").tag(GrowthState.resting)
-                            }
-                        }
-                        Toggle("Add feed with watering", isOn: $includeFertilizer)
-                            .disabled(
-                                plant.growthState == .resting
-                                    || (plant.growthState == .automatic && confirmedGrowth != .active)
-                            )
-                        Text(feedingExplanation)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
                 Section {
                     Text(recommendation.reason)
                         .font(.footnote)
@@ -114,9 +95,10 @@ struct CareCheckSheet: View {
             .navigationTitle("Check Soil")
             .navigationBarTitleDisplayMode(.inline)
             .disabled(isSaving)
-            .onChange(of: confirmedGrowth) {
-                if confirmedGrowth != .active {
-                    includeFertilizer = false
+            .navigationDestination(isPresented: $watering) {
+                WateringView(plant: plant) { receipt in
+                    onCompleted(receipt)
+                    dismiss()
                 }
             }
             .toolbar {
@@ -140,16 +122,6 @@ struct CareCheckSheet: View {
             predictedIntervalDays: recommendation.predictedIntervalDays
         )
         return days == 1 ? "Check again tomorrow" : "Check again in \(days) days"
-    }
-
-    private var feedingExplanation: String {
-        if plant.growthState == .resting || confirmedGrowth == .resting {
-            "Feeding is paused while the plant is resting."
-        } else if plant.growthState == .automatic && confirmedGrowth != .active {
-            "Confirm the plant is actively growing to add feed."
-        } else {
-            "Only feed moist potting mix and follow the fertilizer label."
-        }
     }
 
     private func outcomeLabel(_ outcome: CareCheckOutcome, subtitle: String) -> some View {
@@ -180,10 +152,6 @@ struct CareCheckSheet: View {
             let receipt = try await PlantCareActions.apply(
                 outcome,
                 to: plant,
-                includeFertilizer: outcome == .dryAndWatered && includeFertilizer,
-                confirmedGrowthState: plant.growthState == .automatic && confirmedGrowth != .automatic
-                    ? confirmedGrowth
-                    : nil,
                 settings: settings.snapshot,
                 context: modelContext
             )

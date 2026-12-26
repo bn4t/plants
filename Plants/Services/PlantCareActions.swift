@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 
 fileprivate struct CareState: Equatable, Sendable {
+    let feedingDays: Int
     let lastWatered: Date?
     let lastFertilized: Date?
     let nextCareCheckDate: Date?
@@ -14,6 +15,7 @@ fileprivate struct CareState: Equatable, Sendable {
     init(_ plant: Plant, settings: AppSettingsSnapshot) {
         seasonalWatering = plant.seasonalWatering
         hemisphere = settings.hemisphere
+        feedingDays = plant.fertilizingIntervalDays
         lastWatered = plant.lastWatered
         lastFertilized = plant.lastFertilized
         nextCareCheckDate = plant.nextCareCheckDate
@@ -38,6 +40,8 @@ enum PlantCareActions {
         to plant: Plant,
         includeFertilizer: Bool = false,
         confirmedGrowthState: GrowthState? = nil,
+        photo: Data? = nil,
+        adjustment: PhotoAdjustment? = nil,
         settings: AppSettingsSnapshot,
         context: ModelContext,
         now: Date = .now,
@@ -54,9 +58,14 @@ enum PlantCareActions {
 
         switch outcome {
         case .dryAndWatered:
-            if let confirmedGrowthState { plant.growthState = confirmedGrowthState }
+            if let adjustment, !adjustment.matches(plant, settings: settings, now: now, calendar: calendar) {
+                throw CareActionError.stalePhoto
+            }
+            let growing = plant.growthState == .active
+                || (plant.growthState == .automatic && confirmedGrowthState == .active)
             log(.watering)
-            if includeFertilizer, plant.growthState == .active,
+            events.first?.photo = photo
+            if includeFertilizer, growing,
                CareRecommendationEngine.recommendation(
                    for: plant.careInput(), hemisphere: settings.hemisphere, calendar: calendar, now: now
                ).fertilizerDue {
@@ -64,6 +73,17 @@ enum PlantCareActions {
                 message = "Watering and feeding logged"
             } else {
                 message = "Watering logged"
+            }
+            if let adjustment {
+                events.first?.observation = adjustment.summary
+                if let days = adjustment.checkDays {
+                    plant.checkOverrideAt = now
+                    plant.nextCareCheckDate = CareRecommendationEngine.reminderDate(
+                        addingDays: days, to: now, hour: settings.reminderHour,
+                        minute: settings.reminderMinute, calendar: calendar
+                    )
+                }
+                if let days = adjustment.feedDays { plant.fertilizingIntervalDays = days }
             }
         case .stillDamp:
             log(.soilCheckDamp)
@@ -176,6 +196,7 @@ enum PlantCareActions {
         for event in plant.events where receipt.insertedEventIDs.contains(event.id) {
             context.delete(event)
         }
+        plant.fertilizingIntervalDays = receipt.before.feedingDays
         plant.lastWatered = receipt.before.lastWatered
         plant.lastFertilized = receipt.before.lastFertilized
         plant.nextCareCheckDate = receipt.before.nextCareCheckDate
@@ -200,11 +221,14 @@ extension ModelContext {
 enum CareActionError: LocalizedError {
     case fertilizerRequiresMoistSoil
     case newerCare
+    case stalePhoto
 
     var errorDescription: String? {
         switch self {
         case .fertilizerRequiresMoistSoil:
             "Water first or confirm that the potting mix is already moist before feeding."
+        case .stalePhoto:
+            "The care plan changed. Analyze the photo again or turn off the suggested changes."
         case .newerCare:
             "This plant’s care has changed since then. Undo would overwrite a newer change."
         }

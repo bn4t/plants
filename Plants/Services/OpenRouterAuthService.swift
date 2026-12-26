@@ -134,24 +134,29 @@ final class OpenRouterAuthService: NSObject, ASWebAuthenticationPresentationCont
     }
 
     private func authenticateUsingLocalCallback(codeChallenge: String) async throws -> URL {
-        let callbackServer = LocalOAuthCallbackServer()
-        let callbackURL = try await callbackServer.start()
-        let authorizationURL = try Self.authorizationURL(
-            codeChallenge: codeChallenge,
-            callbackURL: callbackURL
-        )
+        try await openBrowser { callback in
+            try Self.authorizationURL(codeChallenge: codeChallenge, callbackURL: callback)
+        }
+    }
+
+    func openBrowser(chatGPTState: String? = nil, build: (URL) throws -> URL) async throws -> URL {
+        let callbackServer = LocalOAuthCallbackServer(chatGPTState: chatGPTState)
         defer {
             callbackServer.stop()
             webSession?.cancel()
             webSession = nil
         }
 
+        let callbackURL = try await callbackServer.start()
+        let authorizationURL = try build(callbackURL)
         let session = ASWebAuthenticationSession(
             url: authorizationURL,
             callback: .customScheme("plants")
         ) { [weak self, callbackServer] _, error in
             Task { @MainActor in self?.webSession = nil }
-            if let authError = error as? ASWebAuthenticationSessionError,
+            if error == nil {
+                callbackServer.fail(with: CancellationError())
+            } else if let authError = error as? ASWebAuthenticationSessionError,
                authError.code == .canceledLogin {
                 callbackServer.fail(with: OpenRouterConnectionError.cancelled)
             } else if let error {
