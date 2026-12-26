@@ -335,6 +335,97 @@ final class PlantCareActionsTests: XCTestCase {
         }
     }
 
+    func testWinterPromptsForGrowthWithoutAssumingItOrSkippingRest() async throws {
+        let (_, context, plant) = try makeStore()
+        let now = date(2026, 12, 26)
+        let plan = CareRecommendationEngine.recommendation(
+            for: plant.careInput(), hemisphere: .northern, calendar: calendar, now: now
+        )
+        XCTAssertFalse(plan.fertilizerActive)
+        XCTAssertTrue(plan.fertilizerDue)
+        XCTAssertTrue(NotificationService.reminderBody(for: plant, settings: settings, on: now).contains("growth"))
+        _ = try await PlantCareActions.apply(
+            .dryAndWatered, to: plant, includeFertilizer: true, settings: settings, context: context,
+            now: now, calendar: calendar
+        )
+        XCTAssertNil(plant.lastFertilized)
+        plant.growthState = .resting
+        XCTAssertEqual(NotificationService.reminderBody(for: plant, settings: settings, on: now), plant.soilCheckGuidance)
+        plant.growthState = .automatic
+        plant.fertilizingIntervalDays = 0
+        XCTAssertEqual(NotificationService.reminderBody(for: plant, settings: settings, on: now), plant.soilCheckGuidance)
+    }
+
+    func testProjectedFeedingCheckAtReminderTime() throws {
+        let (_, _, plant) = try makeStore()
+        plant.lastFertilized = date(2026, 12, 1)
+        XCTAssertFalse(NotificationService.reminderBody(for: plant, settings: settings, on: date(2026, 12, 29)).contains("growth"))
+        XCTAssertTrue(NotificationService.reminderBody(for: plant, settings: settings, on: date(2027, 1, 2)).contains("growth"))
+    }
+
+    func testPhotoPreviewUsesCycleBeingLogged() async throws {
+        let (_, context, plant) = try makeStore()
+        for day in [1, 5] {
+            _ = try await PlantCareActions.apply(
+                .dryAndWatered, to: plant, settings: settings, context: context,
+                now: date(2026, 8, day), calendar: calendar
+            )
+        }
+        let preview = PhotoContext(plant, settings: settings, now: date(2026, 8, 11), calendar: calendar)
+        XCTAssertEqual(preview.checkDays, 5)
+        let suggestion = try PhotoAdjustment(
+            json: #"{"observation":"Leaves look healthy","confidence":"high","checkDays":8,"feedDays":0}"#,
+            context: preview
+        )
+        XCTAssertNil(suggestion.checkDays)
+    }
+
+    func testWateringPhotoAndApprovedChangesUndoTogether() async throws {
+        let (_, context, plant) = try makeStore()
+        let now = date(2026, 12, 26)
+        let adjustment = try PhotoAdjustment(
+            json: #"{"observation":"Drooping leaves","confidence":"high","checkDays":8,"feedDays":40}"#,
+            context: PhotoContext(plant, settings: settings, now: now, calendar: calendar)
+        )
+        let receipt = try await PlantCareActions.apply(
+            .dryAndWatered, to: plant, photo: Data([1,2,3]), adjustment: adjustment, settings: settings,
+            context: context, now: now, calendar: calendar
+        )
+        XCTAssertEqual(plant.fertilizingIntervalDays, 40)
+        XCTAssertEqual(plant.nextCareCheckDate, date(2027, 1, 3, 9))
+        XCTAssertEqual(plant.checkOverrideAt, now)
+        XCTAssertNil(plant.lastFertilized)
+        XCTAssertEqual(plant.events.first?.photo, Data([1,2,3]))
+        XCTAssertEqual(plant.events.first?.observation, "Drooping leaves")
+        try await PlantCareActions.undo(receipt, plant: plant, settings: settings, context: context)
+        XCTAssertEqual(plant.fertilizingIntervalDays, 30)
+        XCTAssertNil(plant.nextCareCheckDate)
+        XCTAssertTrue(plant.events.isEmpty)
+    }
+
+    func testRejectUncertainUnsafeOrStalePhotoSuggestions() async throws {
+        let (_, context, plant) = try makeStore()
+        let snapshot = PhotoContext(plant, settings: settings)
+        XCTAssertThrowsError(try PhotoAdjustment(
+            json: #"{"observation":"Unclear","confidence":"low","checkDays":9,"feedDays":35}"#, context: snapshot
+        ))
+        let adjustment = try PhotoAdjustment(
+            json: #"{"observation":"Yellow leaves","confidence":"high","checkDays":1,"feedDays":2}"#, context: snapshot
+        )
+        XCTAssertNil(adjustment.checkDays)
+        XCTAssertNil(adjustment.feedDays)
+        plant.fertilizingIntervalDays = 0
+        do {
+            _ = try await PlantCareActions.apply(
+                .dryAndWatered, to: plant, adjustment: adjustment, settings: settings, context: context
+            )
+            XCTFail("Expected stale suggestion to be rejected")
+        } catch CareActionError.stalePhoto {
+            XCTAssertNil(plant.lastWatered)
+            XCTAssertTrue(plant.events.isEmpty)
+        }
+    }
+
     private func makeStore(
         growthState: GrowthState = .automatic
     ) throws -> (ModelContainer, ModelContext, Plant) {

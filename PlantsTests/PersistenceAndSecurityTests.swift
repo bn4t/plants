@@ -160,6 +160,29 @@ final class PersistenceAndSecurityTests: XCTestCase {
         XCTAssertEqual(plant.checkOverrideAt, damp)
     }
 
+    func testV3WateringHistorySurvivesPhotoMigration() throws {
+        let location = temporaryStoreLocation()
+        defer { try? FileManager.default.removeItem(at: location.directory) }
+        let date = Date(timeIntervalSince1970: 1_780_000_000)
+        try autoreleasepool {
+            let schema = Schema(versionedSchema: PlantsSchemaV3.self)
+            let config = ModelConfiguration(schema: schema, url: location.store, cloudKitDatabase: .none)
+            let store = try ModelContainer(for: schema, configurations: [config])
+            let plant = PlantsSchemaV3.Plant(commonName: "Aloe")
+            plant.photo = Data([9,8,7])
+            plant.checkOverrideAt = date
+            store.mainContext.insert(plant)
+            store.mainContext.insert(PlantsSchemaV3.CareEvent(kind: .watering, date: date, plant: plant))
+            try store.mainContext.save()
+        }
+        let migrated = try migratedContainer(at: location.store)
+        let plant = try XCTUnwrap(try migrated.mainContext.fetch(FetchDescriptor<Plant>()).first)
+        XCTAssertEqual(plant.photo, Data([9,8,7]))
+        XCTAssertEqual(plant.checkOverrideAt, date)
+        XCTAssertEqual(plant.events.first?.date, date)
+        XCTAssertNil(plant.events.first?.photo)
+    }
+
     private func migratedContainer(at url: URL) throws -> ModelContainer {
         let schema = Schema(versionedSchema: PlantsSchemaV4.self)
         let configuration = ModelConfiguration(

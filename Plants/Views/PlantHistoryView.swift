@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlantHistoryView: View {
     let plant: Plant
+    @State private var selected: CareEvent?
 
     private var events: [CareEvent] {
         plant.events.sorted { $0.date > $1.date }
@@ -18,10 +19,36 @@ struct PlantHistoryView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(Array(events.prefix(12).enumerated()), id: \.element.id) { index, event in
-                    eventRow(event)
+                    if event.photo != nil {
+                        Button { selected = event } label: { eventRow(event) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("View progress photo")
+                    } else {
+                        eventRow(event)
+                    }
                     if index < min(events.count, 12) - 1 {
                         Divider()
                     }
+                }
+            }
+        }
+        .sheet(item: $selected) { event in
+            NavigationStack {
+                ScrollView {
+                    if let data = event.photo, let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 20))
+                            .accessibilityLabel("Watering photo")
+                    }
+                    if let note = event.observation {
+                        Text(note).padding(.top)
+                    }
+                }
+                .padding()
+                .navigationTitle(event.date.formatted(date: .abbreviated, time: .omitted))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { selected = nil } }
                 }
             }
         }
@@ -51,7 +78,6 @@ struct PlantHistoryView: View {
             }
         }
         .accessibilityElement(children: .combine)
-
     }
 
     private func title(for kind: CareEventKind?) -> String {

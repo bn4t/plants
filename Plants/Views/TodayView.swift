@@ -171,6 +171,7 @@ struct TodayView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     "\(plant.commonName), \(recommendation.displayStatus), \(plant.soilCheckGuidance)"
+                        + (recommendation.status.isDue && recommendation.fertilizerDue ? ". Feeding check due." : "")
                 )
                 .accessibilityHint("Opens plant details")
             }

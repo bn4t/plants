@@ -12,8 +12,13 @@ struct PhotoContext: Equatable {
     let day: Date
 
     init(_ plant: Plant, settings: AppSettingsSnapshot, now: Date = .now, calendar: Calendar = .current) {
-        let plan = CareRecommendationEngine.recommendation(
-            for: plant.careInput(), hemisphere: settings.hemisphere, calendar: calendar, now: now
+        // Preview the new cycle before asking for changes. Saving this watering can
+        // replace the seasonal estimate with a shorter learned interval.
+        let input = plant.careInput()
+        let currentSeason = Season.current(for: now, hemisphere: settings.hemisphere, calendar: calendar)
+        let learned = CareRecommendationEngine.learnedInterval(
+            from: input.events + [CareEventSnapshot(kind: .watering, date: now)],
+            for: currentSeason, hemisphere: settings.hemisphere, calendar: calendar
         )
         id = plant.id
         name = plant.commonName
@@ -23,8 +28,8 @@ struct PhotoContext: Equatable {
         next = plant.nextCareCheckDate
         override = plant.checkOverrideAt
         growth = plant.growthState
-        season = plan.season
-        checkDays = plan.predictedIntervalDays
+        season = currentSeason
+        checkDays = learned.interval ?? input.seasonalWatering.interval(for: currentSeason)
         feedDays = plant.fertilizingIntervalDays
         baseline = plant.seasonalWatering
         day = calendar.startOfDay(for: now)

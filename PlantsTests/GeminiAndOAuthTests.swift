@@ -27,6 +27,80 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
 @MainActor
 final class GeminiAndOAuthTests: XCTestCase {
+    func testChatGPTPhotoRequestUsesOnlyPlanEndpointAndNoStorage() throws {
+        let request = try ChatGPT.photoRequest(
+            token: "test-token", model: "vision", photo: Data([1,2,3]),
+            prompt: "Check", schema: PhotoAdjustment.schema
+        )
+        XCTAssertEqual(request.url?.absoluteString, "https://api.openai.com/v1/responses")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+        let body = try XCTUnwrap(request.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["store"] as? Bool, false)
+        XCTAssertEqual(json["stream"] as? Bool, true)
+        XCTAssertEqual(json["model"] as? String, "vision")
+        let input = try XCTUnwrap((json["input"] as? [[String:Any]])?.first)
+        let image = try XCTUnwrap((input["content"] as? [[String:String]])?.last)
+        XCTAssertEqual(image["image_url"], "data:image/jpeg;base64,AQID")
+    }
+
+    func testChatGPTIdentityChecksSignatureAudienceAndNonce() throws {
+        func base64URL(_ data: Data) -> String {
+            data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        }
+        let attributes: [String:Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+                                        kSecAttrKeySizeInBits as String: 2048]
+        let key = try XCTUnwrap(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(key))
+        // This temporary 2048-bit test key has a fixed-width modulus and the platform's standard exponent.
+        let der = try XCTUnwrap(SecKeyCopyExternalRepresentation(publicKey, nil)) as Data
+        let modulus = base64URL(Data(der.dropLast(5).suffix(256)))
+        let keys = Data(#"{"keys":[{"kid":"test","kty":"RSA","n":"\#(modulus)","e":"AQAB"}]}"#.utf8)
+        let header = base64URL(Data(#"{"kid":"test","alg":"RS256"}"#.utf8))
+        let body = base64URL(Data(#"{"iss":"https://auth.openai.com","aud":"app","sub":"sample","nonce":"fresh","exp":4102444800}"#.utf8))
+        let message = header + "." + body
+        let signature = try XCTUnwrap(SecKeyCreateSignature(
+            key, .rsaSignatureMessagePKCS1v15SHA256, Data(message.utf8) as CFData, nil
+        )) as Data
+        let jwt = message + "." + base64URL(signature)
+        XCTAssertEqual(try ChatGPTIdentity.verify(jwt, client: "app", nonce: "fresh", jwks: keys).sub, "sample")
+        XCTAssertThrowsError(try ChatGPTIdentity.verify(jwt, client: "other", nonce: "fresh", jwks: keys))
+        XCTAssertThrowsError(try ChatGPTIdentity.verify(jwt, client: "app", nonce: "stale", jwks: keys))
+        XCTAssertThrowsError(try ChatGPTIdentity.verify(jwt + "a", client: "app", nonce: "fresh", jwks: keys))
+    }
+
+    func testChatGPTRegistrationBindsStateClientAndPermission() throws {
+        let url = URL(string: "http://127.0.0.1:9090/auth/callback?code=a&state=s&client_id=client")!
+        XCTAssertEqual(try ChatGPT.registration(url, state: "s", previous: nil).client, "client")
+        XCTAssertThrowsError(try ChatGPT.registration(url, state: "other", previous: nil))
+        XCTAssertThrowsError(try ChatGPT.registration(url, state: "s", previous: "other"))
+        XCTAssertFalse(ChatGPT.permitted("openid profile resource.invoke"))
+        XCTAssertTrue(ChatGPT.permitted("offline_access resource.invoke chatgpt.tokens.use.direct"))
+    }
+
+    func testChatGPTUsesOnlyCompletedOutput() throws {
+        let partial = #"data: {"type":"response.output_text.delta","delta":"wrong"}"#
+        XCTAssertThrowsError(try ChatGPT.completedText(Data(partial.utf8)))
+        let final = #"data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}}"#
+        XCTAssertEqual(try ChatGPT.completedText(Data((partial + "\r\n\r\n" + final).utf8)), "ok")
+    }
+
+    func testChatGPTCallbackUsesLiteralLoopbackAndIgnoresBadState() async throws {
+        let listener = LocalOAuthCallbackServer(chatGPTState: "good")
+        defer { listener.stop() }
+        let callback = try await listener.start()
+        XCTAssertEqual(callback.host, "127.0.0.1")
+        XCTAssertEqual(callback.path, "/auth/callback")
+        let bad = callback.appending(queryItems: [.init(name: "state", value: "other")])
+        let (_, rejected) = try await URLSession.shared.data(from: bad)
+        XCTAssertEqual((rejected as? HTTPURLResponse)?.statusCode, 404)
+        let good = callback.appending(queryItems: [.init(name: "state", value: "good")])
+        _ = try await URLSession.shared.data(from: good)
+        let result = try await listener.waitForCallback()
+        XCTAssertEqual(result, good)
+    }
+
     override func tearDown() {
         StubURLProtocol.handler = nil
         super.tearDown()

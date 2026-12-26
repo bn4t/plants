@@ -28,6 +28,17 @@ struct WateringView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            form
+                .onChange(of: analysis != nil) {
+                    if analysis != nil {
+                        withAnimation { proxy.scrollTo("review", anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 HStack(spacing: 12) {
@@ -81,13 +92,16 @@ struct WateringView: View {
                 if photo == nil {
                     Text("Save a photo in this plant’s history to track changes over time.")
                 } else {
-                    Text("Only Analyze sends this photo, plant name, season, growth and care intervals to ChatGPT. You can log watering without analysis.")
-                    if chat.connected { Link("Using ChatGPT plan · Manage usage", destination: ChatGPT.usageURL) }
+                    Text("Analysis shares the photo, plant name, season, growth setting and care intervals with ChatGPT. Skip it to keep the photo on this device.")
+                    if chat.connected {
+                        Link("Using ChatGPT plan · Manage usage", destination: ChatGPT.usageURL)
+                    }
                 }
             }
             if let analysis {
                 Section("Photo review") {
                     Text(analysis.summary)
+                        .id("review")
                     if let days = analysis.checkDays {
                         LabeledContent("Next soil check", value: "\(analysis.context.checkDays) → \(days) days")
                     }
@@ -96,7 +110,7 @@ struct WateringView: View {
                     }
                     if analysis.feedDays != nil || analysis.checkDays != nil {
                         Toggle("Apply with watering", isOn: $applyChanges)
-                        Text("Only the next check moves. A new feeding interval stays in your plan until you edit it.")
+                        Text("Soil timing applies once. Feeding intervals stay in your plan until you edit them.")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Label("Keep your current plan", systemImage: "checkmark.circle")
@@ -107,7 +121,8 @@ struct WateringView: View {
         .navigationTitle("Log watering")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(saving)
-        .safeAreaInset(edge: .bottom) {
+        .interactiveDismissDisabled(saving)
+        .safeAreaBar(edge: .bottom) {
             Button { Task { await save() } } label: {
                 Label(fed && canFeed ? "Log watering and feeding" : "Log watering", systemImage: "drop.fill")
                     .frame(maxWidth: .infinity).fontWeight(.semibold)
@@ -153,7 +168,7 @@ struct WateringView: View {
             }
         } header: {
             Label(recommendation.fertilizerDue ? "Feeding check due" : "Feeding", systemImage: "leaf.fill")
-                .foregroundStyle(BotanicalTheme.feeding)
+                .foregroundStyle(BotanicalTheme.tint)
         } footer: {
             if recommendation.fertilizerDue {
                 Text("Feed only during active growth, with moist soil. Follow the fertilizer label. This choice applies only today.")
@@ -175,7 +190,11 @@ struct WateringView: View {
         let snapshot = PhotoContext(plant, settings: settings.snapshot)
         do {
             let json = try await chat.inspect(photo: data, prompt: snapshot.prompt, schema: PhotoAdjustment.schema)
-            analysis = try PhotoAdjustment(json: json, context: snapshot)
+            let result = try PhotoAdjustment(json: json, context: snapshot)
+            guard result.matches(plant, settings: settings.snapshot, now: .now, calendar: .current) else {
+                throw CareActionError.stalePhoto
+            }
+            analysis = result
         } catch { photoError = error.localizedDescription }
     }
 

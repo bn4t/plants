@@ -210,7 +210,7 @@ struct PlantDetailView: View {
                     .fontWeight(.semibold)
             }
             .font(.subheadline)
-            Text("Next soil check · \(recommendation.dueDate.formatted(date: .abbreviated, time: .omitted))")
+            Text("Soil check · \(recommendation.dueDate.formatted(date: .abbreviated, time: .omitted))")
                 .font(.subheadline.weight(.medium))
             Text(recommendation.reason)
                 .font(.footnote)
@@ -394,7 +394,20 @@ private struct ManualCareSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Care type") {
+                Section {
+                    NavigationLink {
+                        WateringView(plant: plant) { receipt in
+                            onCompleted(receipt)
+                            dismiss()
+                        }
+                    } label: {
+                        Label("Watered today", systemImage: "drop.fill")
+                            .foregroundStyle(BotanicalTheme.water)
+                    }
+                } footer: {
+                    Text("Add a progress photo or record feeding with today’s watering.")
+                }
+                Section("Add a past event") {
                     Picker("Care type", selection: $kind) {
                         Label("Watered", systemImage: "drop.fill").tag(CareEventKind.watering)
                         Label("Fertilized", systemImage: "leaf.fill").tag(CareEventKind.fertilizing)

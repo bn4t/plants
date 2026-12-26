@@ -20,19 +20,20 @@ struct CareTaskRow: View {
                     Text(recommendation.displayStatus)
                         .font(.subheadline.weight(recommendation.status.isDue ? .semibold : .regular))
                         .foregroundStyle(recommendation.status.isDue ? BotanicalTheme.attention : .secondary)
-                    if recommendation.fertilizerDue {
-                        Label("Check for growth before feeding", systemImage: "leaf.fill")
+                    if recommendation.status.isDue && recommendation.fertilizerDue {
+                        Label("Feeding check", systemImage: "leaf.fill")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(BotanicalTheme.feeding)
+                            .foregroundStyle(BotanicalTheme.tint)
+                    } else {
+                        Text(plant.soilCheckGuidance)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
-                    Text(plant.soilCheckGuidance)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(plant.commonName), \(recommendation.displayStatus), \(plant.soilCheckGuidance)" + (recommendation.fertilizerDue ? ". Check growth before feeding." : ""))
+            .accessibilityLabel("\(plant.commonName), \(recommendation.displayStatus), \(plant.soilCheckGuidance)" + (recommendation.status.isDue && recommendation.fertilizerDue ? ". Check growth before feeding." : ""))
             .accessibilityHint("Opens plant details")
 
             Spacer(minLength: 8)
