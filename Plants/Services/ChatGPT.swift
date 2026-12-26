@@ -38,6 +38,8 @@ final class ChatGPT {
     }
 
     private let keychain = KeychainCredentialStore(service: "me.bn4t.plants", account: "chatgpt-session", legacyDefaultsKey: "unused-chatgpt")
+    // ASWebAuthenticationSession holds its presentation context provider weakly.
+    private let browser = OpenRouterAuthService()
     private var session: Session?
     private(set) var busy = false
     private(set) var modelName: String?
@@ -91,7 +93,7 @@ final class ChatGPT {
         let nonce = OpenRouterAuthService.makeCodeVerifier()
         let verifier = OpenRouterAuthService.makeCodeVerifier()
         var redirect = ""
-        let callback = try await OpenRouterAuthService().openBrowser(chatGPTState: state) { url in
+        let callback = try await browser.openBrowser(chatGPTState: state) { url in
             redirect = url.absoluteString
             var params = [
                 "client_id": previous ?? "dynamic_agent_client", "ext_agent_host_id": host,
