@@ -64,7 +64,7 @@ struct WateringView: View {
                         Button("Continue with ChatGPT") {
                             Task {
                                 do { try await chat.connect() }
-                                catch OpenRouterConnectionError.cancelled {}
+                                catch ChatGPTBrowserError.cancelled {}
                                 catch { photoError = error.localizedDescription }
                             }
                         }

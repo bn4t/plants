@@ -1,28 +1,15 @@
-import CryptoKit
 import Foundation
 import Security
 
-struct KeychainCredentialStore: @unchecked Sendable {
+struct KeychainCredentialStore: Sendable {
     let service: String
     let account: String
-    let legacyDefaultsKey: String
-    let defaults: UserDefaults
 
-    init(
-        service: String,
-        account: String,
-        legacyDefaultsKey: String,
-        defaults: UserDefaults = .standard
-    ) {
-        self.service = service
-        self.account = account
-        self.legacyDefaultsKey = legacyDefaultsKey
-        self.defaults = defaults
-    }
-
-    func value() -> String? {
-        if let stored = read() { return stored }
-        return migrateLegacyValueIfNeeded()
+    // Remove the retired provider's local credential without ever reading it.
+    // Retrying on startup also covers a locked Keychain during an earlier launch.
+    static func removeLegacyKey(service: String, defaults: UserDefaults = .standard) throws {
+        defaults.removeObject(forKey: "openRouterAPIKey")
+        try Self(service: service, account: "openrouter-api-key").clear()
     }
 
     func set(_ value: String) throws {
@@ -47,8 +34,6 @@ struct KeychainCredentialStore: @unchecked Sendable {
         } else if status != errSecSuccess {
             throw KeychainError.status(status)
         }
-
-        defaults.removeObject(forKey: legacyDefaultsKey)
     }
 
     func clear() throws {
@@ -56,7 +41,6 @@ struct KeychainCredentialStore: @unchecked Sendable {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.status(status)
         }
-        defaults.removeObject(forKey: legacyDefaultsKey)
     }
 
     private var baseQuery: [String: Any] {
@@ -81,53 +65,6 @@ struct KeychainCredentialStore: @unchecked Sendable {
             return nil
         }
         return value
-    }
-
-    private func migrateLegacyValueIfNeeded() -> String? {
-        guard let legacy = defaults.string(forKey: legacyDefaultsKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !legacy.isEmpty
-        else {
-            return nil
-        }
-
-        do {
-            try set(legacy)
-            return legacy
-        } catch {
-            return nil
-        }
-    }
-}
-
-enum Secrets {
-    static let legacyUserDefaultsKey = "openRouterAPIKey"
-
-    private static let store = KeychainCredentialStore(
-        service: Bundle.main.bundleIdentifier ?? "me.bn4t.plants",
-        account: "openrouter-api-key",
-        legacyDefaultsKey: legacyUserDefaultsKey
-    )
-
-    static var openRouterAPIKey: String? { store.value() }
-    static var hasOpenRouterAPIKey: Bool { openRouterAPIKey != nil }
-
-    static func setOpenRouterAPIKey(_ value: String) throws {
-        try store.set(value)
-    }
-
-    static func clearOpenRouterAPIKey() throws {
-        try store.clear()
-    }
-
-    static var openRouterKeySettingsURL: URL? {
-        guard let key = openRouterAPIKey else {
-            return URL(string: "https://openrouter.ai/settings/keys")
-        }
-        let digest = SHA256.hash(data: Data(key.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        return URL(string: "https://openrouter.ai/keys/\(digest)")
     }
 }
 

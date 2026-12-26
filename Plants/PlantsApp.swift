@@ -191,7 +191,7 @@ private struct StoreRecoveryView: View {
 @MainActor
 enum AppBootstrapper {
     static func prepare(container: ModelContainer) async {
-        _ = Secrets.openRouterAPIKey
+        try? KeychainCredentialStore.removeLegacyKey(service: Bundle.main.bundleIdentifier ?? "me.bn4t.plants")
         let context = container.mainContext
         guard let plants = try? context.fetch(FetchDescriptor<Plant>()) else { return }
         let settings = AppSettings().snapshot

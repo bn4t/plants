@@ -10,24 +10,24 @@ final class PersistenceAndSecurityTests: XCTestCase {
         XCTAssertNil(PhotoProcessor.process(UIImage()))
     }
 
-    func testLegacyDefaultsKeyMigratesToDeviceOnlyKeychain() throws {
-        let suffix = UUID().uuidString
-        let suiteName = "me.bn4t.plants.tests.\(suffix)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let store = KeychainCredentialStore(
-            service: "me.bn4t.plants.tests.\(suffix)",
-            account: "openrouter",
-            legacyDefaultsKey: "legacy-key",
-            defaults: defaults
-        )
+    func testRemovingRetiredCredentialKeepsChatGPTSessionDeviceOnly() throws {
+        let service = "me.bn4t.plants.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: service))
+        let legacy = KeychainCredentialStore(service: service, account: "openrouter-api-key")
+        let store = KeychainCredentialStore(service: service, account: "chatgpt-session")
         defer {
             try? store.clear()
-            defaults.removePersistentDomain(forName: suiteName)
+            try? legacy.clear()
+            defaults.removePersistentDomain(forName: service)
         }
-        defaults.set("legacy-test-token", forKey: "legacy-key")
-
-        XCTAssertEqual(store.value(), "legacy-test-token")
-        XCTAssertNil(defaults.string(forKey: "legacy-key"))
+        try store.set("test-session")
+        try legacy.set("test-retired-key")
+        defaults.set("test-legacy-key", forKey: "openRouterAPIKey")
+        try KeychainCredentialStore.removeLegacyKey(service: service, defaults: defaults)
+        try KeychainCredentialStore.removeLegacyKey(service: service, defaults: defaults)
+        XCTAssertNil(defaults.string(forKey: "openRouterAPIKey"))
+        XCTAssertNil(legacy.read())
+        XCTAssertEqual(store.read(), "test-session")
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

@@ -14,7 +14,6 @@
 		1088FC9F1F7CC77F2E409D8A /* PlantCareRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0941B023E353D586E89A253D /* PlantCareRowView.swift */; };
 		18C26AED8D26625E2C9399B3 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A170FB5A922A8343E6BD801 /* AppSettings.swift */; };
 		1B1AC6153F5DD9CF2AA521DE /* PlantListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 568C5CD0149C9908FEE176AA /* PlantListView.swift */; };
-		1C66E40FEA180CC51A7B64D3 /* GeminiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9053FE23F12FCBFA995B74E6 /* GeminiClient.swift */; };
 		1F001A8FB19F1572BA435B04 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5ABB10F90DF1F55DD46E493 /* TodayView.swift */; };
 		2683593126B0EB727FDA27FA /* PlantCareActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0173E08FFE044709C1F51A6E /* PlantCareActions.swift */; };
 		324FF96B974EB803412CD70D /* CareRecommendationEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3013BFF10E5A30067B01A71D /* CareRecommendationEngineTests.swift */; };
@@ -26,23 +25,24 @@
 		4C7FB84865362D54640D4AB1 /* ChatGPTSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 827EE6969B3CCCE26D5676F8 /* ChatGPTSection.swift */; };
 		56C142B98540FAB4573B9CB0 /* Season.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEB8F80D308CED3A153CD376 /* Season.swift */; };
 		576FE5B7EA5DD95D3AC763EE /* sample-plant.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 5D7D47F6D8E36799AD4C6959 /* sample-plant.jpg */; };
+		5F6AE6FCD07B2A58647AC88C /* ChatGPTBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BBE2A0B72D902BB38A715B /* ChatGPTBrowser.swift */; };
 		5F8EC1BD396050E177DE62B5 /* WateringView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07F08F58471E2AE39DBA77B4 /* WateringView.swift */; };
 		65BC3BBC3D396698D73336CB /* PlantDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37CA3040829422D46F8E9B9D /* PlantDetailView.swift */; };
 		687D3A0E3FC7E51D013CC61A /* CareEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A11DBCA55DA55102855E0AC /* CareEvent.swift */; };
 		6D1D900286CF41A39CCEDDD4 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C32053C9E6953785F5AA2AB /* Secrets.swift */; };
 		793F778CDDE8C193275F276A /* AddPlantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9CB99E4A6509563CCE6CCF1 /* AddPlantView.swift */; };
 		83F6BF10538B5C47F47411E6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 46ADF7131111530E8907D142 /* Assets.xcassets */; };
-		88D4A9C6B9E228CB9B5E38AB /* GeminiAndOAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3916ABF30FBD1E8C40BC9466 /* GeminiAndOAuthTests.swift */; };
+		8B274CB066826C302BE357BD /* PlantIdentification.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7445EF7E802473EF0B9770C /* PlantIdentification.swift */; };
 		949CA6B93CC0177E366644AC /* PlantPhotoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FDAE3AD9BA3F7C062105C80 /* PlantPhotoView.swift */; };
 		96ED1A9F42B155E0F70D306E /* LocalOAuthCallbackServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70A55AD07787027118F7FAAC /* LocalOAuthCallbackServer.swift */; };
 		97BC1A2BDDE8A7DF6D3EBA14 /* CameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7F9AFB9618F3FADE9174422 /* CameraPicker.swift */; };
 		98B5203D6E27AD9E4D612073 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33D0DDEB4543369C9309D025 /* NotificationService.swift */; };
-		A3A3747895311C3482D95687 /* OpenRouterAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0384CBA927A662A52DB39D7A /* OpenRouterAuthService.swift */; };
 		B0C73739E237AD0B991108F0 /* PersistenceAndSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2017920A56DCB9DDFA1E01C /* PersistenceAndSecurityTests.swift */; };
 		C12F9397DC288E003C4CEB3B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CF9AE0BEE4452972E72271 /* Theme.swift */; };
 		D8FC2B85B811F561CF8838CE /* ChatGPT.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17E09540307B91FBF078F3E /* ChatGPT.swift */; };
 		DA3889C6D7E6938394B0323B /* PlantRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 986038B854429E1FE20E7B51 /* PlantRowView.swift */; };
 		EA003AD2CF8BB0E838E28F6E /* CareRecommendationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA445F140DE7AA01734C5543 /* CareRecommendationEngine.swift */; };
+		EE1850078C799177F886F289 /* ChatGPTTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1185E4AFDB2D573C4B986631 /* ChatGPTTests.swift */; };
 		EE5E2C40B8306102085AA905 /* AppShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 044E4BED05CB8629EF4859E6 /* AppShellView.swift */; };
 		F08A574B5CF3DDEE90439917 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18A378027B1DFA2F44A089C8 /* SettingsView.swift */; };
 		F7B87814059361B0AF735E75 /* CareRecommendation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8403793E1A7D0E0BE149A6D2 /* CareRecommendation.swift */; };
@@ -60,22 +60,22 @@
 
 /* Begin PBXFileReference section */
 		0173E08FFE044709C1F51A6E /* PlantCareActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantCareActions.swift; sourceTree = "<group>"; };
-		0384CBA927A662A52DB39D7A /* OpenRouterAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenRouterAuthService.swift; sourceTree = "<group>"; };
 		044E4BED05CB8629EF4859E6 /* AppShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellView.swift; sourceTree = "<group>"; };
 		07F08F58471E2AE39DBA77B4 /* WateringView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WateringView.swift; sourceTree = "<group>"; };
 		0941B023E353D586E89A253D /* PlantCareRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantCareRowView.swift; sourceTree = "<group>"; };
 		0DEAED7A8B3AB17911090948 /* PhotoProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoProcessor.swift; sourceTree = "<group>"; };
+		1185E4AFDB2D573C4B986631 /* ChatGPTTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTTests.swift; sourceTree = "<group>"; };
 		18A378027B1DFA2F44A089C8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		1EBC1A577EB3C599AA57D048 /* Plant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plant.swift; sourceTree = "<group>"; };
 		215F778E5DB31164F245BD04 /* PlantCareActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantCareActionsTests.swift; sourceTree = "<group>"; };
 		3013BFF10E5A30067B01A71D /* CareRecommendationEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareRecommendationEngineTests.swift; sourceTree = "<group>"; };
 		33D0DDEB4543369C9309D025 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		37CA3040829422D46F8E9B9D /* PlantDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantDetailView.swift; sourceTree = "<group>"; };
-		3916ABF30FBD1E8C40BC9466 /* GeminiAndOAuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiAndOAuthTests.swift; sourceTree = "<group>"; };
 		46ADF7131111530E8907D142 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		46CF9AE0BEE4452972E72271 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		4A11DBCA55DA55102855E0AC /* CareEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareEvent.swift; sourceTree = "<group>"; };
 		568C5CD0149C9908FEE176AA /* PlantListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantListView.swift; sourceTree = "<group>"; };
+		56BBE2A0B72D902BB38A715B /* ChatGPTBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTBrowser.swift; sourceTree = "<group>"; };
 		5D7D47F6D8E36799AD4C6959 /* sample-plant.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = "sample-plant.jpg"; sourceTree = "<group>"; };
 		70A55AD07787027118F7FAAC /* LocalOAuthCallbackServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalOAuthCallbackServer.swift; sourceTree = "<group>"; };
 		74B964D26600C5008FAE54EE /* PlantHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantHistoryView.swift; sourceTree = "<group>"; };
@@ -84,7 +84,6 @@
 		827EE6969B3CCCE26D5676F8 /* ChatGPTSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTSection.swift; sourceTree = "<group>"; };
 		8403793E1A7D0E0BE149A6D2 /* CareRecommendation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareRecommendation.swift; sourceTree = "<group>"; };
 		8F3ABB9D65A83A1D74902C68 /* LegacySchemas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacySchemas.swift; sourceTree = "<group>"; };
-		9053FE23F12FCBFA995B74E6 /* GeminiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiClient.swift; sourceTree = "<group>"; };
 		986038B854429E1FE20E7B51 /* PlantRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantRowView.swift; sourceTree = "<group>"; };
 		99D0E483553CB66884FFFB13 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		99E98B3D87CE7B07F409CAD7 /* ChatGPTIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTIdentity.swift; sourceTree = "<group>"; };
@@ -98,6 +97,7 @@
 		D2017920A56DCB9DDFA1E01C /* PersistenceAndSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistenceAndSecurityTests.swift; sourceTree = "<group>"; };
 		DED40E74E7B34C0E8051E2B7 /* CareCheckSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareCheckSheet.swift; sourceTree = "<group>"; };
 		E5ABB10F90DF1F55DD46E493 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		E7445EF7E802473EF0B9770C /* PlantIdentification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlantIdentification.swift; sourceTree = "<group>"; };
 		E9CB99E4A6509563CCE6CCF1 /* AddPlantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddPlantView.swift; sourceTree = "<group>"; };
 		EA445F140DE7AA01734C5543 /* CareRecommendationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CareRecommendationEngine.swift; sourceTree = "<group>"; };
 		FCB81017709C5AF16BEF54C5 /* PhotoAdjustment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoAdjustment.swift; sourceTree = "<group>"; };
@@ -117,7 +117,7 @@
 			isa = PBXGroup;
 			children = (
 				3013BFF10E5A30067B01A71D /* CareRecommendationEngineTests.swift */,
-				3916ABF30FBD1E8C40BC9466 /* GeminiAndOAuthTests.swift */,
+				1185E4AFDB2D573C4B986631 /* ChatGPTTests.swift */,
 				D2017920A56DCB9DDFA1E01C /* PersistenceAndSecurityTests.swift */,
 				215F778E5DB31164F245BD04 /* PlantCareActionsTests.swift */,
 			);
@@ -195,14 +195,14 @@
 				9A170FB5A922A8343E6BD801 /* AppSettings.swift */,
 				EA445F140DE7AA01734C5543 /* CareRecommendationEngine.swift */,
 				B17E09540307B91FBF078F3E /* ChatGPT.swift */,
+				56BBE2A0B72D902BB38A715B /* ChatGPTBrowser.swift */,
 				99E98B3D87CE7B07F409CAD7 /* ChatGPTIdentity.swift */,
-				9053FE23F12FCBFA995B74E6 /* GeminiClient.swift */,
 				70A55AD07787027118F7FAAC /* LocalOAuthCallbackServer.swift */,
 				33D0DDEB4543369C9309D025 /* NotificationService.swift */,
-				0384CBA927A662A52DB39D7A /* OpenRouterAuthService.swift */,
 				FCB81017709C5AF16BEF54C5 /* PhotoAdjustment.swift */,
 				0DEAED7A8B3AB17911090948 /* PhotoProcessor.swift */,
 				0173E08FFE044709C1F51A6E /* PlantCareActions.swift */,
+				E7445EF7E802473EF0B9770C /* PlantIdentification.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -312,13 +312,12 @@
 				F7B87814059361B0AF735E75 /* CareRecommendation.swift in Sources */,
 				EA003AD2CF8BB0E838E28F6E /* CareRecommendationEngine.swift in Sources */,
 				D8FC2B85B811F561CF8838CE /* ChatGPT.swift in Sources */,
+				5F6AE6FCD07B2A58647AC88C /* ChatGPTBrowser.swift in Sources */,
 				3680F85F51C6595E97D2B90B /* ChatGPTIdentity.swift in Sources */,
 				4C7FB84865362D54640D4AB1 /* ChatGPTSection.swift in Sources */,
-				1C66E40FEA180CC51A7B64D3 /* GeminiClient.swift in Sources */,
 				0EE2FEB568894520129EED77 /* LegacySchemas.swift in Sources */,
 				96ED1A9F42B155E0F70D306E /* LocalOAuthCallbackServer.swift in Sources */,
 				98B5203D6E27AD9E4D612073 /* NotificationService.swift in Sources */,
-				A3A3747895311C3482D95687 /* OpenRouterAuthService.swift in Sources */,
 				3F5BB15DF8A66206907004DE /* PhotoAdjustment.swift in Sources */,
 				09303BCD7902EE26039AA50D /* PhotoProcessor.swift in Sources */,
 				328812A9FE8AA39A514BB6FC /* Plant.swift in Sources */,
@@ -326,6 +325,7 @@
 				1088FC9F1F7CC77F2E409D8A /* PlantCareRowView.swift in Sources */,
 				65BC3BBC3D396698D73336CB /* PlantDetailView.swift in Sources */,
 				014A4E701566ECBE6B179444 /* PlantHistoryView.swift in Sources */,
+				8B274CB066826C302BE357BD /* PlantIdentification.swift in Sources */,
 				1B1AC6153F5DD9CF2AA521DE /* PlantListView.swift in Sources */,
 				949CA6B93CC0177E366644AC /* PlantPhotoView.swift in Sources */,
 				DA3889C6D7E6938394B0323B /* PlantRowView.swift in Sources */,
@@ -344,7 +344,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				324FF96B974EB803412CD70D /* CareRecommendationEngineTests.swift in Sources */,
-				88D4A9C6B9E228CB9B5E38AB /* GeminiAndOAuthTests.swift in Sources */,
+				EE1850078C799177F886F289 /* ChatGPTTests.swift in Sources */,
 				B0C73739E237AD0B991108F0 /* PersistenceAndSecurityTests.swift in Sources */,
 				01990920FCCE9647E1F6752B /* PlantCareActionsTests.swift in Sources */,
 			);

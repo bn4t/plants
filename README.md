@@ -15,7 +15,7 @@ Built with SwiftUI, SwiftData, native Liquid Glass controls, and SF Symbols.
   <img src="docs/screenshots/06-add-plant.jpg" alt="Photo-first Add Plant flow" width="220">
 </p>
 <p align="center">
-  <img src="docs/screenshots/07-settings.jpg" alt="OpenRouter connection and recovery settings" width="220">
+  <img src="docs/screenshots/07-settings.jpg" alt="ChatGPT and recovery settings" width="220">
 </p>
 
 ## Features
@@ -24,9 +24,9 @@ Built with SwiftUI, SwiftData, native Liquid Glass controls, and SF Symbols.
 - **Adaptive care timing.** Species-specific seasonal intervals provide the starting point. Logged watering cycles then teach the app how quickly each plant actually dries in its current pot, substrate, light, temperature, and humidity.
 - **Check soil, then act.** Every reminder offers **Dry, watered**, **Still damp**, or **Remind tomorrow**. Damp observations schedule a short recheck; snoozes do not distort the learned interval.
 - **Growth-aware feeding.** Fertilizer reminders respect active, resting, or automatic growth state. Feeding is offered with watering only after the user confirms the potting mix is ready.
-- **Photo identification.** ChatGPT or OpenRouter (Gemini) identifies plants with structured output for identity, seasonal check baselines, feeding, light, toxicity, and care notes. Uncertain or malformed results are never saved silently.
+- **Photo identification.** ChatGPT identifies plants with structured output for identity, seasonal check baselines, feeding, light, toxicity, and care notes. Uncertain or malformed results are never saved silently.
 - **Watering photos.** In Check Soil, choose **Dry, watered**. Add a photo from the camera or library. Tap **Analyze with ChatGPT** for a review. You choose whether to apply suggested changes when saving. Photos are attached to watering history and open at full size.
-- **Private OpenRouter connection.** Connect through the native system authentication session with S256 PKCE. The returned key is validated and stored as device-only Keychain data. Manual key entry remains available under Advanced.
+- **Sign in with ChatGPT.** Both photo features use the same account. You can still add a plant manually, save a photo and track care while signed out.
 - **Actionable notifications.** One pending soil-check reminder is maintained per plant at the chosen local time. Notification actions mirror the in-app outcomes and normal taps deep-link to the plant.
 - **Safe local history.** Photos, plants, and care events stay in SwiftData. Every care action provides Undo, and migration failures show recovery options instead of deleting the database.
 - **Native accessibility.** Dynamic Type, VoiceOver summaries, dark mode, Reduce Motion, Reduce Transparency, semantic colors, and 44-point controls are built in.
@@ -47,7 +47,7 @@ These recommendations are prompts to observe the plant and potting mix, not inst
 - Xcode 26+
 - iOS 26+ simulator or device
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-- An eligible ChatGPT plan for photo reviews. Identification also works with OpenRouter.
+- An eligible ChatGPT plan for photo identification and watering reviews.
 
 Manual care and local photos need no account. The app has no backend and does not require location or weather access.
 
@@ -61,9 +61,9 @@ open Plants.xcodeproj
 
 Select the `Plants` scheme and run it on an iOS 26 simulator or device. Add Plant supports both photo identification and manual entry.
 
-Open **Settings → ChatGPT → Continue with ChatGPT** and approve plan usage in the system browser. The app uses [Sign in with ChatGPT for open-source clients](https://developers.openai.com/siwc/token-sharing-open-source) with a device-local loopback callback. The first listed image-capable model is used. While connected, ChatGPT handles identification even if OpenRouter is also configured. Requests never retry through another provider.
+Open **Settings → ChatGPT → Continue with ChatGPT** and approve plan usage in the system browser. The app uses [Sign in with ChatGPT for open-source clients](https://developers.openai.com/siwc/token-sharing-open-source) with a device-local loopback callback. The first listed image-capable model is used.
 
-For identification only, **Settings → OpenRouter → Connect OpenRouter** remains available.
+OpenAI requires an HTTP redirect to the device’s own loopback address (`127.0.0.1`). The browser may warn about HTTP. The app accepts only the matching request on its local listener. It uses PKCE, verifies the signed ID token against OpenAI’s public keys and checks the issuer, app registration, expiration and nonce before saving the session. If reporting a sign-in issue, share the error shown in Plants and keep the browser URL private.
 
 ## TestFlight
 
@@ -81,14 +81,14 @@ xcodebuild \
   test
 ```
 
-The test target covers adaptive intervals, season and hemisphere mapping, fertilizer growth states, undo, DST-safe reminder dates, notification replacement, Gemini response validation, PKCE, Keychain migration, and SwiftData migration.
+The test target covers adaptive intervals, season and hemisphere mapping, fertilizer growth states, undo, DST-safe reminder dates, notification replacement, ChatGPT response validation, PKCE, local callbacks, signed ID tokens, Keychain cleanup, and SwiftData migration.
 
 ## Privacy
 
 - Plant data, photos, settings, and care history are stored locally.
-- With a connected provider, selecting a photo in Add Plant sends it for identification. Watering photos stay local unless you request analysis. Analysis sends the current photo, plant names, season, growth setting and care intervals to OpenAI with storage disabled.
+- While signed in, selecting a photo in Add Plant sends it to OpenAI for identification. Watering photos stay local unless you request analysis. Analysis sends the current photo, plant names, season, growth setting and care intervals to OpenAI with storage disabled.
 - ChatGPT credentials use the device-only Keychain. Disconnect clears the local session and requests revocation. Manage usage opens ChatGPT settings.
-- The OpenRouter key is stored with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and is never displayed in full.
+- Upgrading removes the previous provider’s key from this app’s device storage. It does not revoke keys with the provider.
 - There is no Plants account, analytics backend, location access, or weather integration.
 
 ## Stack
@@ -96,7 +96,7 @@ The test target covers adaptive intervals, season and hemisphere mapping, fertil
 - Swift 6, SwiftUI, and SwiftData
 - UserNotifications
 - AuthenticationServices, CryptoKit, and Keychain Services
-- OpenAI Responses API and OpenRouter with Gemini 3.7 Flash
+- OpenAI Responses API
 - XcodeGen
 
 ## Project layout
@@ -104,7 +104,7 @@ The test target covers adaptive intervals, season and hemisphere mapping, fertil
 ```text
 Plants/
   Models/            SwiftData models, migration schemas, seasons, care recommendations
-  Services/          Adaptive care, notifications, Gemini, OAuth, Keychain, and settings
+  Services/          Adaptive care, notifications, ChatGPT, OAuth, Keychain, and settings
   Views/             Today, Garden, detail, Add Plant, Settings, and care flows
     Components/      Reusable plant photos and care rows
   Resources/         Asset catalog

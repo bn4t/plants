@@ -2,11 +2,12 @@ import Foundation
 import Observation
 
 enum ChatGPTError: LocalizedError {
-    case identity, permission, disconnected, unavailable, response, http(Int)
+    case identity, callback, permission, disconnected, unavailable, response, http(Int)
 
     var errorDescription: String? {
         switch self {
         case .identity: "Couldn’t verify your ChatGPT account. Please sign in again."
+        case .callback: "The ChatGPT redirect was incomplete or didn’t match this sign-in. Please try again."
         case .permission: "Allow ChatGPT plan usage when signing in with an eligible account."
         case .disconnected, .http(401): "Reconnect ChatGPT in Settings to continue."
         case .unavailable: "No image model is available for this account."
@@ -37,9 +38,9 @@ final class ChatGPT {
         let expires_in: Int
     }
 
-    private let keychain = KeychainCredentialStore(service: "me.bn4t.plants", account: "chatgpt-session", legacyDefaultsKey: "unused-chatgpt")
+    private let keychain = KeychainCredentialStore(service: "me.bn4t.plants", account: "chatgpt-session")
     // ASWebAuthenticationSession holds its presentation context provider weakly.
-    private let browser = OpenRouterAuthService()
+    private let browser = ChatGPTBrowser()
     private var session: Session?
     private(set) var busy = false
     private(set) var modelName: String?
@@ -72,12 +73,12 @@ final class ChatGPT {
             return matches.count == 1 ? matches[0].value : nil
         }
         guard url.scheme == "http", url.host == "127.0.0.1", url.path == "/auth/callback",
-              field("state") == state, !state.isEmpty else { throw ChatGPTError.identity }
+              field("state") == state, !state.isEmpty else { throw ChatGPTError.callback }
         guard !query.contains(where: { $0.name == "error" }) else { throw ChatGPTError.permission }
         guard let code = field("code"), !code.isEmpty,
               query.filter({ $0.name == "client_id" }).count <= 1,
               let client = field("client_id") ?? previous, !client.isEmpty, client != "dynamic_agent_client",
-              previous == nil || previous == client else { throw ChatGPTError.identity }
+              previous == nil || previous == client else { throw ChatGPTError.callback }
         return (client, code)
     }
 
@@ -88,10 +89,12 @@ final class ChatGPT {
         let defaults = UserDefaults.standard
         let host = defaults.string(forKey: "chatGPTHost") ?? "urn:uuid:" + UUID().uuidString.lowercased()
         defaults.set(host, forKey: "chatGPTHost")
-        let previous = session?.client ?? defaults.string(forKey: "chatGPTClient")
-        let state = OpenRouterAuthService.makeCodeVerifier()
-        let nonce = OpenRouterAuthService.makeCodeVerifier()
-        let verifier = OpenRouterAuthService.makeCodeVerifier()
+        // Older builds persisted unverified registrations even when token validation failed.
+        defaults.removeObject(forKey: "chatGPTClient")
+        let previous = session?.client
+        let state = ChatGPTBrowser.makeCodeVerifier()
+        let nonce = ChatGPTBrowser.makeCodeVerifier()
+        let verifier = ChatGPTBrowser.makeCodeVerifier()
         var redirect = ""
         let callback = try await browser.openBrowser(chatGPTState: state) { url in
             redirect = url.absoluteString
@@ -100,16 +103,15 @@ final class ChatGPT {
                 "response_type": "code", "redirect_uri": redirect, "resource": Self.resource,
                 "scope": "openid profile email offline_access resource.invoke " + Self.planScope,
                 "state": state, "nonce": nonce, "code_challenge_method": "S256",
-                "code_challenge": OpenRouterAuthService.codeChallenge(for: verifier)
+                "code_challenge": ChatGPTBrowser.codeChallenge(for: verifier)
             ]
             if previous == nil { params["agent_name_hint"] = "Plants by bn4t" }
             var components = URLComponents(string: Self.auth + "/authorize")!
             components.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
-            guard let result = components.url else { throw ChatGPTError.identity }
+            guard let result = components.url else { throw ChatGPTError.callback }
             return result
         }
         let grant = try Self.registration(callback, state: state, previous: previous)
-        defaults.set(grant.client, forKey: "chatGPTClient")
         let tokens = try await exchange(["grant_type": "authorization_code", "code": grant.code,
                                          "code_verifier": verifier, "redirect_uri": redirect, "client_id": grant.client])
         guard let jwt = tokens.id_token, let refresh = tokens.refresh_token, !refresh.isEmpty,
@@ -134,7 +136,6 @@ final class ChatGPT {
         try keychain.clear()
         session = nil
         modelName = nil
-        UserDefaults.standard.removeObject(forKey: "chatGPTClient")
         guard let previous else { return }
         _ = try await postForm("/oauth/revoke", ["client_id": previous.client, "token": previous.refresh,
                                                  "token_type_hint": "refresh_token"])

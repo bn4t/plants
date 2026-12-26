@@ -3,42 +3,6 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-private enum OpenRouterConnectionState: Equatable {
-    case disconnected
-    case connecting
-    case connected
-    case checking
-    case problem(String)
-
-    var title: String {
-        switch self {
-        case .disconnected: "Not connected"
-        case .connecting: "Connecting"
-        case .connected: "Connected"
-        case .checking: "Checking"
-        case .problem: "Needs attention"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .connected: "checkmark.circle.fill"
-        case .connecting, .checking: "arrow.trianglehead.2.clockwise.rotate.90"
-        case .disconnected: "person.crop.circle.badge.plus"
-        case .problem: "exclamationmark.triangle.fill"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .connected: .green
-        case .problem: .orange
-        case .connecting, .checking: BotanicalTheme.tint
-        case .disconnected: .secondary
-        }
-    }
-}
-
 struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -46,16 +10,10 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Query(sort: \Plant.createdAt) private var plants: [Plant]
 
-    @State private var connectionState: OpenRouterConnectionState = .disconnected
-    @State private var hasStoredKey = false
-    @State private var manualKey = ""
-    @State private var showingAdvancedKey = false
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
-    @State private var isWorking = false
     @State private var message: (title: String, text: String)?
     @State private var reminderRescheduleTask: Task<Void, Never>?
     @State private var showingDeleteConfirmation = false
-    @State private var authService = OpenRouterAuthService()
 
     var body: some View {
         Form {
@@ -63,7 +21,6 @@ struct SettingsView: View {
             environmentSection
             appearanceSection
             ChatGPTSection()
-            openRouterSection
             dataSection
             aboutSection
         }
@@ -74,10 +31,6 @@ struct SettingsView: View {
                 Button("Done") { dismiss() }
                 .fontWeight(.semibold)
             }
-        }
-        .task {
-            hasStoredKey = Secrets.hasOpenRouterAPIKey
-            connectionState = hasStoredKey ? .connected : .disconnected
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -99,89 +52,7 @@ struct SettingsView: View {
             Button("Delete", role: .destructive, action: deleteAllPlantData)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This permanently removes every plant, photo, and care-history entry from this device. Your sign-ins are kept.")
-        }
-    }
-
-    private var openRouterSection: some View {
-        Section {
-            HStack(spacing: 12) {
-                Image(systemName: connectionState.systemImage)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(connectionState.color)
-                    .frame(width: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(connectionState.title)
-                        .font(.body.weight(.medium))
-                    if case .problem(let detail) = connectionState {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(ChatGPT.shared.connected ? "ChatGPT is used while connected" : "Plant identification only")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-
-            if hasStoredKey {
-                Button {
-                    Task { await connect() }
-                } label: {
-                    Label("Reconnect OpenRouter", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
-                }
-                .disabled(isWorking)
-
-                Button {
-                    Task { await checkConnection() }
-                } label: {
-                    Label("Check Connection", systemImage: "checkmark.shield")
-                }
-                .disabled(isWorking)
-
-                if let manageURL = Secrets.openRouterKeySettingsURL {
-                    Link(destination: manageURL) {
-                        Label("Manage on OpenRouter", systemImage: "arrow.up.right.square")
-                    }
-                }
-
-                Button(role: .destructive, action: disconnect) {
-                    Label("Disconnect", systemImage: "rectangle.portrait.and.arrow.right")
-                }
-                .disabled(isWorking)
-            } else {
-                Button {
-                    Task { await connect() }
-                } label: {
-                    HStack {
-                        Label("Connect OpenRouter", systemImage: "person.crop.circle.badge.checkmark")
-                        Spacer()
-                        if isWorking { ProgressView() }
-                    }
-                }
-                .disabled(isWorking)
-            }
-
-            DisclosureGroup("Advanced", isExpanded: $showingAdvancedKey) {
-                SecureField("OpenRouter key", text: $manualKey)
-                    .textContentType(.password)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .privacySensitive()
-
-                Button {
-                    Task { await saveManualKey() }
-                } label: {
-                    Label("Validate and Save Key", systemImage: "key.fill")
-                }
-                .disabled(manualKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
-            }
-        } header: {
-            Text("OpenRouter")
-        } footer: {
-            Text("Connect opens a private system sign-in session. The resulting key is validated, stored in this device's Keychain, and never displayed in full.")
+            Text("This permanently removes every plant, photo, and care-history entry from this device. Your ChatGPT sign-in is kept.")
         }
     }
 
@@ -379,59 +250,6 @@ struct SettingsView: View {
         case .authorized, .provisional, .ephemeral: "bell.badge.fill"
         case .denied: "bell.slash.fill"
         default: "bell"
-        }
-    }
-
-    private func connect() async {
-        isWorking = true
-        connectionState = .connecting
-        defer { isWorking = false }
-        do {
-            try await authService.connect()
-            hasStoredKey = true
-            connectionState = .connected
-        } catch OpenRouterConnectionError.cancelled {
-            connectionState = hasStoredKey ? .connected : .disconnected
-        } catch {
-            connectionState = .problem(error.localizedDescription)
-        }
-    }
-
-    private func checkConnection() async {
-        isWorking = true
-        connectionState = .checking
-        let isValid = await authService.validateStoredKey()
-        connectionState = isValid
-            ? .connected
-            : .problem("The saved key could not be validated. Check your connection or reconnect.")
-        isWorking = false
-    }
-
-    private func saveManualKey() async {
-        isWorking = true
-        defer { isWorking = false }
-        do {
-            try await authService.validateAndStore(key: manualKey)
-            hasStoredKey = true
-            manualKey = ""
-            showingAdvancedKey = false
-            connectionState = .connected
-        } catch {
-            connectionState = .problem(error.localizedDescription)
-        }
-    }
-
-    private func disconnect() {
-        do {
-            try Secrets.clearOpenRouterAPIKey()
-            hasStoredKey = false
-            connectionState = .disconnected
-            manualKey = ""
-        } catch {
-            message = (
-                title: "Something Went Wrong",
-                text: error.localizedDescription
-            )
         }
     }
 

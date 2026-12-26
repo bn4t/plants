@@ -5,13 +5,11 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "me.bn4t.plants.oauth-callback")
     private let lock = NSLock()
 
-    private let host: String
-    private let path: String
-    private let expectedState: String?
+    private let host = "127.0.0.1"
+    private let path = "/auth/callback"
+    private let expectedState: String
 
-    init(chatGPTState: String? = nil) {
-        host = chatGPTState == nil ? "localhost" : "127.0.0.1"
-        path = chatGPTState == nil ? "/openrouter/callback" : "/auth/callback"
+    init(chatGPTState: String) {
         expectedState = chatGPTState
     }
 
@@ -28,12 +26,10 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
         do {
             let parameters = NWParameters.tcp
             parameters.requiredInterfaceType = .loopback
-            if expectedState != nil {
-                parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-            }
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
             listener = try NWListener(using: parameters)
         } catch {
-            throw OpenRouterConnectionError.callbackServerFailed
+            throw ChatGPTBrowserError.callbackServerFailed
         }
         self.listener = listener
         listener.stateUpdateHandler = { [weak self] state in
@@ -41,17 +37,17 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
             switch state {
             case .ready:
                 guard let port = listener.port else {
-                    completeReady(.failure(OpenRouterConnectionError.callbackServerFailed))
+                    completeReady(.failure(ChatGPTBrowserError.callbackServerFailed))
                     return
                 }
                 self.port = port
                 let url = URL(string: "http://\(host):\(port.rawValue)\(path)")!
                 completeReady(.success(url))
             case .failed:
-                completeReady(.failure(OpenRouterConnectionError.callbackServerFailed))
-                fail(with: OpenRouterConnectionError.callbackServerFailed)
+                completeReady(.failure(ChatGPTBrowserError.callbackServerFailed))
+                fail(with: ChatGPTBrowserError.callbackServerFailed)
             case .cancelled:
-                fail(with: OpenRouterConnectionError.cancelled)
+                fail(with: ChatGPTBrowserError.cancelled)
             default:
                 break
             }
@@ -69,7 +65,7 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
                     continuation.resume(with: result)
                 } else if stopped {
                     lock.unlock()
-                    continuation.resume(throwing: OpenRouterConnectionError.callbackServerFailed)
+                    continuation.resume(throwing: ChatGPTBrowserError.callbackServerFailed)
                 } else {
                     readyContinuation = continuation
                     lock.unlock()
@@ -90,7 +86,7 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
                     continuation.resume(with: result)
                 } else if stopped {
                     lock.unlock()
-                    continuation.resume(throwing: OpenRouterConnectionError.callbackServerFailed)
+                    continuation.resume(throwing: ChatGPTBrowserError.callbackServerFailed)
                 } else {
                     callbackContinuation = continuation
                     lock.unlock()
@@ -122,8 +118,8 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
         lock.unlock()
 
         listener?.cancel()
-        ready?.resume(throwing: OpenRouterConnectionError.callbackServerFailed)
-        callback?.resume(throwing: OpenRouterConnectionError.cancelled)
+        ready?.resume(throwing: ChatGPTBrowserError.callbackServerFailed)
+        callback?.resume(throwing: ChatGPTBrowserError.cancelled)
     }
 
     private func completeReady(_ result: Result<URL, Error>) {
@@ -185,7 +181,7 @@ final class LocalOAuthCallbackServer: @unchecked Sendable {
         }
 
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        guard url.path == path, expectedState == nil || items.filter({ $0.name == "state" }).map(\.value) == [expectedState] else {
+        guard url.path == path, !expectedState.isEmpty, items.filter({ $0.name == "state" }).map(\.value) == [expectedState] else {
             sendResponse(status: "404 Not Found", message: "Callback not found.", on: connection)
             return
         }

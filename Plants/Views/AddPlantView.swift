@@ -49,7 +49,6 @@ struct AddPlantView: View {
     @State private var notificationPrimerPlant: Plant?
     @State private var showingDiscardConfirmation = false
     @State private var didIdentify = false
-    @State private var authService = OpenRouterAuthService()
 
     var body: some View {
         Group {
@@ -156,8 +155,6 @@ struct AddPlantView: View {
             if ChatGPT.shared.connected {
                 Link("Identify using ChatGPT plan · Manage usage", destination: ChatGPT.usageURL)
                     .font(.footnote)
-            } else if Secrets.hasOpenRouterAPIKey {
-                Text("Photos are sent to OpenRouter for identification.").font(.footnote).foregroundStyle(.secondary)
             }
 
             PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
@@ -195,32 +192,19 @@ struct AddPlantView: View {
             ContentUnavailableView {
                 Label("Connect for plant identification", systemImage: "sparkles")
             } description: {
-                Text("Sign in to send this photo for identification, or enter the details yourself.")
+                Text("Sign in to send this photo to ChatGPT, or enter details manually to keep it on this device.")
             } actions: {
-                Button("Continue with ChatGPT") {
-                    Task {
-                        isConnecting = true
-                        defer { isConnecting = false }
-                        do {
-                            try await ChatGPT.shared.connect()
-                            step = .identifying(photo)
-                        } catch OpenRouterConnectionError.cancelled {
-                        } catch { errorMessage = error.localizedDescription }
-                    }
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(isConnecting)
                 Button {
                     Task { await connectAndIdentify(photo: photo) }
                 } label: {
                     if isConnecting {
-                        ProgressView()
+                        ProgressView("Signing in…")
                     } else {
-                        Label("Connect OpenRouter", systemImage: "person.crop.circle.badge.checkmark")
+                        Text("Continue with ChatGPT")
                     }
                 }
-                .buttonStyle(.glass)
-                .disabled(isConnecting)
+                .buttonStyle(.glassProminent)
+                .disabled(isConnecting || ChatGPT.shared.busy)
 
                 Button {
                     draft = PlantDraft(identification: .manualFallback)
@@ -441,7 +425,7 @@ struct AddPlantView: View {
             errorMessage = AddPlantError.unreadablePhoto.localizedDescription
             return
         }
-        if ChatGPT.shared.connected || Secrets.hasOpenRouterAPIKey {
+        if ChatGPT.shared.connected {
             step = .identifying(data)
         } else {
             step = .connect(data)
@@ -452,9 +436,9 @@ struct AddPlantView: View {
         isConnecting = true
         defer { isConnecting = false }
         do {
-            try await authService.connect()
+            try await ChatGPT.shared.connect()
             step = .identifying(photo)
-        } catch OpenRouterConnectionError.cancelled {
+        } catch ChatGPTBrowserError.cancelled {
             return
         } catch {
             errorMessage = error.localizedDescription
@@ -463,17 +447,14 @@ struct AddPlantView: View {
 
     private func identify(photo: Data) async {
         do {
-            let result: PlantIdentification
-            if ChatGPT.shared.connected {
-                let json = try await ChatGPT.shared.inspect(
-                    photo: photo,
-                    prompt: GeminiClient.prompt(hemisphere: settings.hemisphere, month: Date.now.formatted(.dateTime.month(.wide))),
-                    schema: GeminiClient.schema
-                )
-                result = try GeminiClient.decodeIdentification(json)
-            } else {
-                result = try await GeminiClient.shared.identify(imageJPEG: photo, hemisphere: settings.hemisphere)
-            }
+            let json = try await ChatGPT.shared.inspect(
+                photo: photo,
+                prompt: PlantIdentification.prompt(
+                    hemisphere: settings.hemisphere, month: Date.now.formatted(.dateTime.month(.wide))
+                ),
+                schema: PlantIdentification.schema
+            )
+            let result = try PlantIdentification.parse(json)
             try Task.checkCancellation()
             draft = PlantDraft(identification: result)
             didIdentify = true

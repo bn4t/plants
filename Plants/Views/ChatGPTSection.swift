@@ -33,7 +33,7 @@ struct ChatGPTSection: View {
         } footer: {
             Text(chat.connected
                  ? "Using ChatGPT plan for plant identification and watering photos. Check your usage in ChatGPT."
-                 : "Use an eligible ChatGPT plan to identify new plants and review watering photos. Sign-in is optional.")
+                 : "Use an eligible ChatGPT plan to identify new plants and review watering photos. Sign-in is optional. The browser returns to this device at 127.0.0.1 and may show an HTTP warning.")
         }
         .disabled(chat.busy)
     }
@@ -42,7 +42,7 @@ struct ChatGPTSection: View {
         Task {
             error = nil
             do { try await chat.connect() }
-            catch OpenRouterConnectionError.cancelled {}
+            catch ChatGPTBrowserError.cancelled {}
             catch { self.error = error.localizedDescription }
         }
     }
