@@ -3,7 +3,10 @@ import SwiftData
 import UIKit
 import UserNotifications
 
-final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+/// UIKit aborts the app unless a notification tap finishes on the main thread, so
+/// the delegate callbacks must stay on the main actor.
+@MainActor
+final class NotificationService: NSObject, @preconcurrency UNUserNotificationCenterDelegate {
     static let shared = NotificationService()
 
     static let soilCheckCategory = "SOIL_CHECK_REMINDER"
@@ -15,22 +18,19 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
 
     /// Plant tapped open from a notification before the UI subscribed to
     /// `plantNotificationOpened`; consumed by the shell once it appears.
-    @MainActor private(set) var pendingOpenedPlantID: UUID?
-    @MainActor private var pendingReceipt: CareActionReceipt?
+    private(set) var pendingOpenedPlantID: UUID?
+    private var pendingReceipt: CareActionReceipt?
 
-    @MainActor
     func consumePendingReceipt() -> CareActionReceipt? {
         defer { pendingReceipt = nil }
         return pendingReceipt
     }
 
-    @MainActor
     func consumePendingOpenedPlantID() -> UUID? {
         defer { pendingOpenedPlantID = nil }
         return pendingOpenedPlantID
     }
 
-    @MainActor
     func configureAtLaunch(modelContainer: ModelContainer?) {
         if let modelContainer {
             self.modelContainer = modelContainer
@@ -84,7 +84,6 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
     }
 
     @discardableResult
-    @MainActor
     func scheduleSoilCheck(
         for plant: Plant,
         settings: AppSettingsSnapshot,
@@ -126,7 +125,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         return "Check for new growth before feeding. Open Plants to log it with watering. " + plant.soilCheckGuidance
     }
 
-    static func reminderComponents(
+    nonisolated static func reminderComponents(
         for dueDate: Date,
         settings: AppSettingsSnapshot,
         now: Date,
@@ -141,7 +140,6 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
     }
 
     @discardableResult
-    @MainActor
     func rescheduleAll(
         for plants: [Plant],
         settings: AppSettingsSnapshot,
@@ -209,16 +207,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         case Self.remindTomorrowAction:
             await apply(.remindTomorrow, to: plantID)
         case UNNotificationDefaultActionIdentifier:
-            await MainActor.run {
-                // A cold-start tap can land before the shell subscribes —
-                // buffer the target so it is applied once the UI is ready.
-                pendingOpenedPlantID = plantID
-                NotificationCenter.default.post(
-                    name: .plantNotificationOpened,
-                    object: nil,
-                    userInfo: ["plantId": plantID]
-                )
-            }
+            // A cold-start tap can land before the shell subscribes —
+            // buffer the target so it is applied once the UI is ready.
+            pendingOpenedPlantID = plantID
+            NotificationCenter.default.post(
+                name: .plantNotificationOpened,
+                object: nil,
+                userInfo: ["plantId": plantID]
+            )
         case UNNotificationDismissActionIdentifier:
             break
         default:
@@ -226,7 +222,6 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         }
     }
 
-    @MainActor
     private func apply(_ outcome: CareCheckOutcome, to plantID: UUID) async {
         guard let modelContainer else { return }
         let context = modelContainer.mainContext
@@ -246,7 +241,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, @un
         NotificationCenter.default.post(name: .plantCareActionCompleted, object: nil)
     }
 
-    static func notificationIdentifier(for plantID: UUID) -> String {
+    nonisolated static func notificationIdentifier(for plantID: UUID) -> String {
         "\(plantID.uuidString)-soil-check"
     }
 }
