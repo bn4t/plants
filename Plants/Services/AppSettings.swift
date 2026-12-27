@@ -43,6 +43,14 @@ final class AppSettings {
         CareRecommendationEngine.recommendation(for: plant.careInput(), hemisphere: hemisphere, now: today)
     }
 
+    /// Plants whose soil check is due, longest-waiting first.
+    func duePlants(in plants: [Plant]) -> [Plant] {
+        plants.map { ($0, recommendation(for: $0)) }
+            .filter { $0.1.status.isDue }
+            .sorted { $0.1.dueDate < $1.1.dueDate }
+            .map(\.0)
+    }
+
     var hemisphere: Hemisphere {
         didSet { defaults.set(hemisphere.rawValue, forKey: Self.hemisphereKey) }
     }

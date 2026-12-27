@@ -117,9 +117,38 @@ final class Plant {
         set { growthStateRaw = newValue.rawValue }
     }
 
+    static let defaultWateringTrigger = "Water when the top 2–3 cm of soil are dry"
+    /// The default older versions saved with plants added by hand.
+    private static let retiredWateringTrigger = "Water when the potting mix reaches the species-appropriate dryness"
+
+    var displayName: String {
+        commonName.isEmpty ? "Unnamed plant" : commonName
+    }
+
     var soilCheckGuidance: String {
         let trimmed = wateringTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Check the potting mix before watering" : trimmed
+        return trimmed.isEmpty || trimmed == Self.retiredWateringTrigger ? Self.defaultWateringTrigger : trimmed
+    }
+
+    var drynessRule: String {
+        Self.drynessRule(in: soilCheckGuidance)
+    }
+
+    /// The guidance without its verb, for places that already say “Water only when”.
+    static func drynessRule(in guidance: String) -> String {
+        guard let verb = guidance.range(of: "^water (only )?when ", options: [.regularExpression, .caseInsensitive])
+        else { return guidance }
+        let rule = guidance[verb.upperBound...]
+        return rule.prefix(1).uppercased() + rule.dropFirst()
+    }
+
+    var nextCheckText: String {
+        (nextCareCheckDate ?? .now).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+
+    /// The newest photo that ChatGPT looked at.
+    var latestPhotoCheck: CareEvent? {
+        events.filter { $0.observation != nil }.max { $0.date < $1.date }
     }
 
     func updateEstimatedCheck(

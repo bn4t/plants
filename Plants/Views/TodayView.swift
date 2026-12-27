@@ -1,227 +1,311 @@
 import SwiftData
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct TodayView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
+    @Environment(AppRouter.self) private var router
     @Query private var plants: [Plant]
 
     let namespace: Namespace.ID
-    let addPlant: () -> Void
-    let showSettings: () -> Void
-
-    @State private var selectedPlant: Plant?
-    @State private var undoReceipt: CareActionReceipt?
-    @State private var errorMessage: String?
 
     var body: some View {
         Group {
             if plants.isEmpty {
-                emptyState
+                NoPlantsView()
             } else {
-                careList
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        ReminderPrompt()
+                        due
+                        done
+                        upcoming
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(BotanicalTheme.background)
         .navigationTitle("Today")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: showSettings) {
-                    Image(systemName: "gearshape")
+        .toolbar { MainToolbar() }
+        .careToast()
+    }
+
+    // MARK: Due
+
+    @ViewBuilder
+    private var due: some View {
+        let duePlants = settings.duePlants(in: plants)
+        if duePlants.isEmpty {
+            allCaughtUp
+        } else {
+            section(duePlants.count == 1 ? "1 plant to check" : "\(duePlants.count) plants to check") {
+                rows(duePlants) { plant in
+                    Button { router.check([plant.id]) } label: { dueRow(plant) }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Plant details", systemImage: "leaf") { router.openPlant(plant.id) }
+                        }
                 }
-                .accessibilityLabel("Settings")
-            }
-        }
-        .sheet(item: $selectedPlant) { plant in
-            CareCheckSheet(plant: plant) { receipt in
-                withAnimation(reduceMotion ? nil : .snappy) {
-                    undoReceipt = receipt
+                if duePlants.count > 1 {
+                    Button { router.check(duePlants.map(\.id)) } label: {
+                        Text("Check All \(duePlants.count)")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .prominentAction()
+                    .padding(.top, 4)
                 }
             }
-        }
-        .onAppear {
-            if let receipt = NotificationService.shared.consumePendingReceipt() { undoReceipt = receipt }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .plantCareActionCompleted)) { _ in
-            guard let receipt = NotificationService.shared.consumePendingReceipt() else { return }
-            withAnimation(reduceMotion ? nil : .snappy) {
-                undoReceipt = receipt
-            }
-        }
-        .overlay(alignment: .bottom) {
-            // The plant is resolved at render time: on a cold start the query
-            // may still be empty when the notification lands.
-            if let receipt = undoReceipt,
-               let plant = plants.first(where: { $0.id == receipt.plantID }) {
-                CareToast(message: receipt.message) {
-                    Task { await undo(receipt, for: plant) }
-                }
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .task(id: undoReceipt?.id) {
-            guard undoReceipt != nil else { return }
-            do {
-                try await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 15 : 8))
-            } catch {
-                return
-            }
-            withAnimation(reduceMotion ? nil : .snappy) {
-                undoReceipt = nil
-            }
-        }
-        .alert("Care could not be updated", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
         }
     }
 
-    private var careList: some View {
-        let recommendations = plants.map { ($0, settings.recommendation(for: $0)) }
-            .sorted { $0.1.dueDate < $1.1.dueDate }
-        let overdue = recommendations.filter {
-            if case .overdue = $0.1.status { return true }
-            return false
-        }
-        let today = recommendations.filter { $0.1.status == .today }
-        let upcoming = recommendations.filter { !$0.1.status.isDue }
-
-        return List {
-            seasonalContext
-                .listRowBackground(Color.clear)
-                .listRowInsets(.init(top: 4, leading: 16, bottom: 8, trailing: 16))
-
-            if !overdue.isEmpty {
-                careSection("Overdue", systemImage: "exclamationmark.circle.fill", items: overdue)
-            }
-            if !today.isEmpty {
-                careSection("Today", systemImage: "checkmark.circle.fill", items: today)
-            }
-            if overdue.isEmpty && today.isEmpty {
-                allCaughtUp(next: upcoming.first)
-            }
-            if !upcoming.isEmpty {
-                careSection(
-                    "Upcoming",
-                    systemImage: "calendar",
-                    items: Array(upcoming.prefix(6)),
-                    showsOverflowFooter: upcoming.count > 6
-                )
-            }
-        }
-        .listStyle(.insetGrouped)
-    }
-
-    private var emptyState: some View {
-        ContentUnavailableView {
-            Label("No Plants Yet", systemImage: "leaf")
-        } description: {
-            Text("Add a photo to identify your first plant and create its care plan.")
-        } actions: {
-            Button(action: addPlant) {
-                Label("Add First Plant", systemImage: "camera.fill")
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-        }
-    }
-
-    private var seasonalContext: some View {
-        let season = settings.season
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: season.systemImage)
-                .foregroundStyle(SeasonBadge(season: season).color)
-                .symbolRenderingMode(.hierarchical)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(season.displayName)
-                    .font(.subheadline.weight(.semibold))
-                Text(season.indoorNote)
-                    .font(.caption)
+    private func dueRow(_ plant: Plant) -> some View {
+        let recommendation = settings.recommendation(for: plant)
+        return HStack(spacing: 14) {
+            PlantPhotoView(photoData: plant.photo, maxPixels: 256)
+                .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(plant.displayName)
+                    .font(.headline)
+                Text(plant.soilCheckGuidance)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if recommendation.status != .today {
+                    Text(recommendation.displayStatus)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(BotanicalTheme.attention)
+                }
+                if recommendation.fertilizerDue {
+                    Label("Feeding due too", systemImage: "leaf.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(BotanicalTheme.feeding)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the soil check")
+    }
+
+    private var allCaughtUp: some View {
+        let next = plants.min { settings.recommendation(for: $0).dueDate < settings.recommendation(for: $1).dueDate }
+        return HStack(spacing: 14) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.largeTitle)
+                .foregroundStyle(BotanicalTheme.tint)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Nothing to check today")
+                    .font(.headline)
+                if let next {
+                    Text("Next is \(next.displayName) on \(next.nextCheckText).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
+        .contentSurface()
         .accessibilityElement(children: .combine)
     }
 
+    // MARK: Done
+
     @ViewBuilder
-    private func careSection(
-        _ title: String,
-        systemImage: String,
-        items: [(Plant, CareRecommendation)],
-        showsOverflowFooter: Bool = false
-    ) -> some View {
-        Section {
-            ForEach(items, id: \.0.id) { plant, recommendation in
-                NavigationLink(value: plant.id) {
-                    CareTaskRow(
-                        plant: plant,
-                        recommendation: recommendation,
-                        showsCheckAction: recommendation.status.isDue,
-                        onCheck: { selectedPlant = plant }
-                    )
-                    .matchedTransitionSource(id: plant.id, in: namespace)
+    private var done: some View {
+        let donePlants = plants
+            .map { plant in (plant, plant.events.filter { $0.date >= settings.today }) }
+            .filter { !$0.1.isEmpty }
+            .sorted { ($0.1.map(\.date).max() ?? .distantPast) > ($1.1.map(\.date).max() ?? .distantPast) }
+        if !donePlants.isEmpty {
+            section("Done today") {
+                rows(donePlants.map(\.0)) { plant in
+                    let events = donePlants.first { $0.0.id == plant.id }?.1 ?? []
+                    plantLink(plant, detail: Self.summary(of: events), systemImage: "checkmark")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    "\(plant.commonName), \(recommendation.displayStatus), \(plant.soilCheckGuidance)"
-                        + (recommendation.status.isDue && recommendation.fertilizerDue ? ". Feeding check due." : "")
-                )
-                .accessibilityHint("Opens plant details")
-            }
-        } header: {
-            Label(title, systemImage: systemImage)
-        } footer: {
-            if showsOverflowFooter {
-                Text("Showing the next 6 checks. Every plant is in the Garden tab.")
             }
         }
     }
 
-    private func allCaughtUp(next: (Plant, CareRecommendation)?) -> some View {
-        Section {
-            HStack(spacing: 14) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.title2)
-                    .foregroundStyle(.green)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("All caught up")
-                        .font(.headline)
-                    if let next {
-                        Text("Next check: \(next.0.commonName), \(next.1.dueDate.formatted(.dateTime.month(.abbreviated).day()))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("There are no scheduled soil checks.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+    private static func summary(of events: [CareEvent]) -> String {
+        let kinds = Set(events.compactMap { CareEventKind(rawValue: $0.kind) })
+        return switch (kinds.contains(.watering), kinds.contains(.fertilizing)) {
+        case (true, true): "Watered and fed"
+        case (true, false): "Watered"
+        case (false, true): "Fed"
+        case (false, false): "Still damp"
+        }
+    }
+
+    // MARK: Upcoming
+
+    @ViewBuilder
+    private var upcoming: some View {
+        let upcomingPlants = plants
+            .map { ($0, settings.recommendation(for: $0)) }
+            .filter { !$0.1.status.isDue }
+            .sorted { $0.1.dueDate < $1.1.dueDate }
+        if !upcomingPlants.isEmpty {
+            section("Coming up") {
+                rows(upcomingPlants.prefix(5).map(\.0)) { plant in
+                    plantLink(plant, detail: settings.recommendation(for: plant).displayStatus)
+                        .matchedTransitionSource(id: plant.id, in: namespace)
+                }
+                if upcomingPlants.count > 5 {
+                    Button("See All in Garden") { router.tab = .garden }
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
-            .padding(.vertical, 8)
+        }
+    }
+
+    // MARK: Building blocks
+
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.title3.bold())
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    private func rows(_ plants: [Plant], @ViewBuilder row: @escaping (Plant) -> some View) -> some View {
+        VStack(spacing: 0) {
+            ForEach(plants) { plant in
+                row(plant)
+                if plant.id != plants.last?.id { Divider() }
+            }
+        }
+        .padding(.horizontal, 14)
+        .background(
+            BotanicalTheme.surface,
+            in: RoundedRectangle(cornerRadius: BotanicalTheme.cardRadius, style: .continuous)
+        )
+    }
+
+    private func plantLink(_ plant: Plant, detail: String, systemImage: String? = nil) -> some View {
+        NavigationLink(value: plant.id) {
+            HStack(spacing: 12) {
+                PlantPhotoView(photoData: plant.photo, maxPixels: 256)
+                    .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plant.displayName)
+                        .font(.body.weight(.medium))
+                    HStack(spacing: 4) {
+                        if let systemImage { Image(systemName: systemImage) }
+                        Text(detail)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
         }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Settings and Add Plant, in the same place on both tabs.
+struct MainToolbar: ToolbarContent {
+    @Environment(AppRouter.self) private var router
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button("Settings", systemImage: "gearshape") { router.sheet = .settings }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Add plant", systemImage: "plus") { router.sheet = .addPlant }
+        }
+    }
+}
+
+struct NoPlantsView: View {
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Add your first plant", systemImage: "leaf")
+        } description: {
+            Text("Take a photo and Plants will remind you when to check its soil.")
+        } actions: {
+            Button { router.sheet = .addPlant } label: {
+                Label("Add Plant", systemImage: "camera.fill")
+            }
+            .prominentAction()
+        }
+    }
+}
+
+/// Reminders are what brings people back, so say so when they are off.
+private struct ReminderPrompt: View {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppSettings.self) private var settings
+    @Query private var plants: [Plant]
+    @AppStorage("hidesReminderPrompt") private var isHidden = false
+    @State private var status: UNAuthorizationStatus?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !isHidden && (status == .denied || status == .notDetermined) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Reminders are off", systemImage: "bell.slash.fill")
+                        .font(.headline)
+                    Text("Turn them on to hear when a plant needs a soil check.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 20) { buttons }
+                        VStack(alignment: .leading, spacing: 12) { buttons }
+                    }
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                }
+                .contentSurface()
+            }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            status = await NotificationService.shared.authorizationStatus()
+        }
     }
 
-    private func undo(_ receipt: CareActionReceipt, for plant: Plant) async {
-        do {
-            try await PlantCareActions.undo(
-                receipt,
-                plant: plant,
-                settings: settings.snapshot,
-                context: modelContext
-            )
-            withAnimation(reduceMotion ? nil : .snappy) {
-                undoReceipt = nil
+    @ViewBuilder
+    private var buttons: some View {
+        Button("Turn On", action: turnOn)
+            .buttonStyle(.borderedProminent)
+            .tint(BotanicalTheme.action)
+        Button("Not Now") { isHidden = true }
+            .frame(minHeight: 44)
+    }
+
+    private func turnOn() {
+        if status == .denied {
+            openURL(URL(string: UIApplication.openNotificationSettingsURLString)!)
+            return
+        }
+        Task {
+            if await NotificationService.shared.requestPermission() {
+                await NotificationService.shared.rescheduleAll(for: plants, settings: settings.snapshot)
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            status = await NotificationService.shared.authorizationStatus()
         }
     }
 }

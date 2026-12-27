@@ -33,24 +33,6 @@ enum Season: String, CaseIterable, Codable, Sendable {
     }
 
     var displayName: String { rawValue.capitalized }
-
-    var systemImage: String {
-        switch self {
-        case .spring: "leaf"
-        case .summer: "sun.max.fill"
-        case .autumn: "leaf.fill"
-        case .winter: "snowflake"
-        }
-    }
-
-    var indoorNote: String {
-        switch self {
-        case .spring: "Changing light can change how quickly pots dry."
-        case .summer: "Warm, bright rooms often need more frequent checks."
-        case .autumn: "Shorter days can slow growth and drying."
-        case .winter: "Heating can dry some pots quickly while cool rooms stay damp."
-        }
-    }
 }
 
 enum Hemisphere: String, Codable, Sendable, CaseIterable {

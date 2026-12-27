@@ -1,106 +1,71 @@
 import SwiftData
 import SwiftUI
-
-enum AppTab: Hashable {
-    case today
-    case garden
-}
-
-private enum AppSheet: Identifiable {
-    case addPlant
-    case settings
-
-    var id: Int {
-        switch self {
-        case .addPlant: 0
-        case .settings: 1
-        }
-    }
-}
+import UIKit
 
 struct AppShellView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppSettings.self) private var settings
+    @Environment(AppRouter.self) private var router
     @Query private var plants: [Plant]
-
-    @State private var selectedTab: AppTab = .today
-    @State private var todayPath: [UUID] = []
-    @State private var gardenPath: [UUID] = []
-    @State private var presentedSheet: AppSheet?
     @Namespace private var plantTransition
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        @Bindable var router = router
+
+        TabView(selection: $router.tab) {
             Tab("Today", systemImage: "checkmark.circle", value: .today) {
-                NavigationStack(path: $todayPath) {
-                    TodayView(
-                        namespace: plantTransition,
-                        addPlant: { presentedSheet = .addPlant },
-                        showSettings: { presentedSheet = .settings }
-                    )
-                    .navigationDestination(for: UUID.self) { id in
-                        destination(for: id)
-                    }
+                NavigationStack(path: $router.todayPath) {
+                    TodayView(namespace: plantTransition)
+                        .navigationDestination(for: UUID.self, destination: plantPage)
                 }
             }
 
             Tab("Garden", systemImage: "leaf", value: .garden) {
-                NavigationStack(path: $gardenPath) {
-                    PlantListView(
-                        namespace: plantTransition,
-                        addPlant: { presentedSheet = .addPlant },
-                        showSettings: { presentedSheet = .settings }
-                    )
-                    .navigationDestination(for: UUID.self) { id in
-                        destination(for: id)
-                    }
+                NavigationStack(path: $router.gardenPath) {
+                    PlantListView(namespace: plantTransition)
+                        .navigationDestination(for: UUID.self, destination: plantPage)
                 }
             }
         }
-        .sheet(item: $presentedSheet) { sheet in
-            switch sheet {
-            case .addPlant:
-                NavigationStack { AddPlantView() }
-            case .settings:
-                NavigationStack { SettingsView() }
-            }
-        }
+        .sheet(item: $router.sheet, onDismiss: router.sheetDismissed, content: sheet)
         .onChange(of: scenePhase) {
             if scenePhase == .active { settings.today = Calendar.current.startOfDay(for: .now) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             settings.today = Calendar.current.startOfDay(for: .now)
         }
-        .task {
-            if let id = NotificationService.shared.consumePendingOpenedPlantID() {
-                selectedTab = .today
-                todayPath = [id]
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .plantNotificationOpened)) { notification in
-            guard let id = notification.userInfo?["plantId"] as? UUID else { return }
-            _ = NotificationService.shared.consumePendingOpenedPlantID()
-            selectedTab = .today
-            todayPath = [id]
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .plantCareActionCompleted)) { _ in
-            selectedTab = .today
-            todayPath = []
+    }
+
+    @ViewBuilder
+    private func sheet(_ sheet: AppSheet) -> some View {
+        switch sheet {
+        case .addPlant: NavigationStack { AddPlantView() }
+        case .settings: NavigationStack { SettingsView() }
+        case .check(let session): CareCheckSheet(session: session)
+        case .logCare(let id): withPlant(id) { LogCareSheet(plant: $0) }
+        case .edit(let id): withPlant(id) { PlantEditorSheet(plant: $0) }
+        case .history(let id): withPlant(id) { PlantHistorySheet(plant: $0) }
         }
     }
 
     @ViewBuilder
-    private func destination(for id: UUID) -> some View {
-        if let plant = plants.first(where: { $0.id == id }) {
+    private func plantPage(_ id: UUID) -> some View {
+        withPlant(id) { plant in
             if reduceMotion {
-                PlantDetailView(plant: plant, namespace: plantTransition)
-                    .toolbar(.hidden, for: .tabBar)
+                PlantDetailView(plant: plant)
             } else {
-                PlantDetailView(plant: plant, namespace: plantTransition)
+                PlantDetailView(plant: plant)
                     .navigationTransition(.zoom(sourceID: id, in: plantTransition))
-                    .toolbar(.hidden, for: .tabBar)
             }
+        }
+        .toolbar(.hidden, for: .tabBar)
+    }
+
+    @ViewBuilder
+    private func withPlant(_ id: UUID, @ViewBuilder content: (Plant) -> some View) -> some View {
+        if let plant = plants.first(where: { $0.id == id }) {
+            content(plant)
         } else {
             ContentUnavailableView(
                 "Plant not found",

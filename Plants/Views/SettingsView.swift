@@ -6,11 +6,12 @@ import UserNotifications
 struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
     @Query(sort: \Plant.createdAt) private var plants: [Plant]
 
-    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var notificationStatus: UNAuthorizationStatus?
     @State private var message: (title: String, text: String)?
     @State private var reminderRescheduleTask: Task<Void, Never>?
     @State private var showingDeleteConfirmation = false
@@ -18,18 +19,19 @@ struct SettingsView: View {
     var body: some View {
         Form {
             remindersSection
-            environmentSection
-            appearanceSection
             ChatGPTSection()
+            generalSection
             dataSection
-            aboutSection
+            Section {
+                NavigationLink("Care and Pet Safety") { CareNotesView() }
+            }
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") { dismiss() }
-                .fontWeight(.semibold)
+                    .fontWeight(.semibold)
             }
         }
         .task(id: scenePhase) {
@@ -48,8 +50,8 @@ struct SettingsView: View {
         } message: {
             Text(message?.text ?? "")
         }
-        .alert("Delete all local plant data?", isPresented: $showingDeleteConfirmation) {
-            Button("Delete", role: .destructive, action: deleteAllPlantData)
+        .alert("Delete all plants?", isPresented: $showingDeleteConfirmation) {
+            Button("Delete", role: .destructive, action: deleteAllPlants)
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This permanently removes every plant, photo, and care-history entry from this device. Your ChatGPT sign-in is kept.")
@@ -58,139 +60,48 @@ struct SettingsView: View {
 
     private var remindersSection: some View {
         Section("Reminders") {
-            HStack {
-                Label("Notifications", systemImage: notificationSymbol)
-                Spacer()
-                Text(notificationStatusText)
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-
-            DatePicker(
-                "Reminder time",
-                selection: reminderTimeBinding,
-                displayedComponents: .hourAndMinute
-            )
-
             switch notificationStatus {
-            case .notDetermined:
-                Button {
-                    Task {
-                        _ = await NotificationService.shared.requestPermission()
-                        await refreshNotificationStatus()
-                        await rescheduleAll()
-                    }
-                } label: {
-                    Label("Enable Reminders", systemImage: "bell.badge.fill")
-                }
-            case .denied:
-                Button(action: openSystemSettings) {
-                    Label("Open iOS Settings", systemImage: "gear")
-                }
             case .authorized, .provisional, .ephemeral:
-                Button {
-                    Task {
-                        do {
-                            try await NotificationService.shared.scheduleTestNotification()
-                            message = (
-                                title: "Test Reminder Scheduled",
-                                text: "A test soil-check reminder will arrive in five seconds."
-                            )
-                        } catch {
-                            message = (
-                                title: "Something Went Wrong",
-                                text: error.localizedDescription
-                            )
-                        }
-                    }
-                } label: {
-                    Label("Send Test Reminder", systemImage: "bell.and.waves.left.and.right")
+                DatePicker("Remind me at", selection: reminderTimeBinding, displayedComponents: .hourAndMinute)
+                Button("Send Test Reminder") { Task { await sendTestReminder() } }
+            case .notDetermined:
+                Button("Turn On Reminders") { Task { await turnOnReminders() } }
+            case .denied:
+                Label("Off in iOS Settings", systemImage: "bell.slash.fill")
+                Button("Open Notification Settings") {
+                    openURL(URL(string: UIApplication.openNotificationSettingsURLString)!)
                 }
-            @unknown default:
+            default:
                 EmptyView()
             }
         }
     }
 
-    private var environmentSection: some View {
+    private var generalSection: some View {
         Section {
-            Picker("Hemisphere", selection: hemisphereBinding) {
-                ForEach(Hemisphere.allCases, id: \.self) { hemisphere in
-                    Text(hemisphere.displayName).tag(hemisphere)
-                }
-            }
-
-            SeasonStrip(
-                current: settings.season,
-                intervals: nil
-            )
-            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-
-            Label(
-                settings.season.indoorNote,
-                systemImage: "info.circle"
-            )
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        } header: {
-            Text("Season")
-        } footer: {
-            Text("Season sets the initial species baseline only. Logged watering cycles and damp-soil checks adapt timing to your actual room, pot, and potting mix.")
-        }
-    }
-
-    private var appearanceSection: some View {
-        Section("Appearance and accessibility") {
             Picker("Appearance", selection: appearanceBinding) {
                 ForEach(AppAppearance.allCases) { appearance in
                     Text(appearance.title).tag(appearance)
                 }
             }
-            Toggle(isOn: hapticsBinding) {
-                Label("Success haptics", systemImage: "hand.tap")
+            Toggle("Vibrate after saving care", isOn: hapticsBinding)
+            Picker("Hemisphere", selection: hemisphereBinding) {
+                ForEach(Hemisphere.allCases, id: \.self) { hemisphere in
+                    Text(hemisphere.displayName).tag(hemisphere)
+                }
             }
+        } header: {
+            Text("General")
+        } footer: {
+            Text("Hemisphere sets the season. Now: \(settings.season.displayName).")
         }
     }
 
     private var dataSection: some View {
-        Section("Data recovery") {
-            Button {
-                Task {
-                    await refreshNotificationStatus()
-                    guard remindersEnabled else {
-                        message = ("Reminders Off", "Enable reminders before rebuilding them.")
-                        return
-                    }
-                    if await rescheduleAll() {
-                        message = (
-                            title: "Reminders Rebuilt",
-                            text: "Soil-check reminders were rebuilt from your saved care plans."
-                        )
-                    } else {
-                        message = ("Rebuild Incomplete", "Some reminders could not be scheduled. Try again.")
-                    }
-                }
-            } label: {
-                Label("Rebuild Reminders", systemImage: "arrow.clockwise")
-            }
-
-            Button(role: .destructive) {
-                showingDeleteConfirmation = true
-            } label: {
-                Label("Delete All Plant Data", systemImage: "trash")
-            }
-            .disabled(plants.isEmpty)
+        Section("Data") {
+            Button("Delete All Plants", role: .destructive) { showingDeleteConfirmation = true }
+                .disabled(plants.isEmpty)
         }
-    }
-
-    private var aboutSection: some View {
-        Section("About care guidance") {
-            Label("Always check the potting mix before watering.", systemImage: "drop.degreesign")
-            Label("Feed only during active growth and when the potting mix is moist. Follow the product label for dosage.", systemImage: "leaf.fill")
-            Label("Verify toxicity guidance with a veterinarian if a pet may have eaten a plant.", systemImage: "cross.case")
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
     }
 
     private var hemisphereBinding: Binding<Hemisphere> {
@@ -236,20 +147,10 @@ struct SettingsView: View {
         )
     }
 
-    private var notificationStatusText: String {
+    private var remindersEnabled: Bool {
         switch notificationStatus {
-        case .notDetermined: "Not set"
-        case .denied: "Off"
-        case .authorized, .provisional, .ephemeral: "On"
-        @unknown default: "Unknown"
-        }
-    }
-
-    private var notificationSymbol: String {
-        switch notificationStatus {
-        case .authorized, .provisional, .ephemeral: "bell.badge.fill"
-        case .denied: "bell.slash.fill"
-        default: "bell"
+        case .authorized, .provisional, .ephemeral: true
+        default: false
         }
     }
 
@@ -257,16 +158,23 @@ struct SettingsView: View {
         notificationStatus = await NotificationService.shared.authorizationStatus()
     }
 
-    private var remindersEnabled: Bool {
-        [.authorized, .provisional, .ephemeral].contains(notificationStatus)
+    private func turnOnReminders() async {
+        _ = await NotificationService.shared.requestPermission()
+        await refreshNotificationStatus()
+        await rescheduleAll()
     }
 
-    @discardableResult
-    private func rescheduleAll() async -> Bool {
-        await NotificationService.shared.rescheduleAll(
-            for: plants,
-            settings: settings.snapshot
-        )
+    private func sendTestReminder() async {
+        do {
+            try await NotificationService.shared.scheduleTestNotification()
+            message = ("Test Reminder Scheduled", "A test soil-check reminder will arrive in five seconds.")
+        } catch {
+            message = ("Something Went Wrong", error.localizedDescription)
+        }
+    }
+
+    private func rescheduleAll() async {
+        await NotificationService.shared.rescheduleAll(for: plants, settings: settings.snapshot)
     }
 
     private func scheduleReminderReschedule() {
@@ -282,26 +190,27 @@ struct SettingsView: View {
         }
     }
 
-    private func deleteAllPlantData() {
+    private func deleteAllPlants() {
         do {
             for plant in plants { modelContext.delete(plant) }
             try modelContext.saveCareChanges()
             reminderRescheduleTask?.cancel()
             NotificationService.shared.cancelAllNotifications()
-            message = (
-                title: "Plant Data Deleted",
-                text: "All local plant data was deleted."
-            )
+            message = ("All Plants Deleted", "Every plant, photo, and care-history entry was removed from this device.")
         } catch {
-            message = (
-                title: "Something Went Wrong",
-                text: error.localizedDescription
-            )
+            message = ("Something Went Wrong", error.localizedDescription)
         }
     }
+}
 
-    private func openSystemSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
+private struct CareNotesView: View {
+    var body: some View {
+        Form {
+            Label("Always check the potting mix before watering.", systemImage: "drop.degreesign")
+            Label("Feed only during active growth and when the potting mix is moist. Follow the product label for dosage.", systemImage: "leaf.fill")
+            Label("Verify toxicity guidance with a veterinarian if a pet may have eaten a plant.", systemImage: "cross.case")
+        }
+        .navigationTitle("Care and Pet Safety")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

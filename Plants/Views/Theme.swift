@@ -1,202 +1,104 @@
 import SwiftUI
 
+/// Each color means one thing everywhere: `tint` for actions, `water` for watering,
+/// `feeding` for feeding and `attention` for anything due.
 enum BotanicalTheme {
     static let tint = Color.accentColor
-    static let water = Color.blue
-    static let feeding = Color.green
+    /// Fills behind white labels. The dark-mode accent and water colors are too light for white text.
+    static let action = Color("ActionColor")
+    static let waterFill = Color("WaterFillColor")
+    static let water = Color("WaterColor")
+    static let feeding = Color("FeedingColor")
     static let attention = Color("AttentionColor")
     static let background = Color(uiColor: .systemGroupedBackground)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
-    static let elevatedSurface = Color(uiColor: .systemBackground)
 
-    static let cardRadius: CGFloat = 22
-    static let controlRadius: CGFloat = 16
+    static let cardRadius: CGFloat = 20
+    static let photoRadius: CGFloat = 12
 }
 
 extension View {
+    /// The one card style in the app.
     func contentSurface(padding: CGFloat = 16) -> some View {
-        self
+        frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
             .background(
-                BotanicalTheme.elevatedSurface,
+                BotanicalTheme.surface,
                 in: RoundedRectangle(cornerRadius: BotanicalTheme.cardRadius, style: .continuous)
             )
     }
-}
 
-struct SeasonBadge: View {
-    let season: Season
-    var compact = false
-    var overMedia = false
-
-    var body: some View {
-        Label {
-            Text(season.displayName)
-                .lineLimit(1)
-        } icon: {
-            Image(systemName: season.systemImage)
-        }
-        .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-        .foregroundStyle(overMedia ? Color.white : color)
-        .padding(.horizontal, compact ? 9 : 11)
-        .padding(.vertical, compact ? 5 : 7)
-        .background(
-            overMedia ? Color.black.opacity(0.52) : color.opacity(0.12),
-            in: Capsule()
-        )
-        .accessibilityLabel("\(season.displayName) season")
+    /// The main button on a screen.
+    func prominentAction(_ fill: Color = BotanicalTheme.action) -> some View {
+        buttonStyle(.glassProminent)
+            .tint(fill)
+            .controlSize(.large)
     }
 
-    var color: Color {
-        switch season {
-        case .spring: .green
-        case .summer: .orange
-        case .autumn: .brown
-        case .winter: .blue
+    func secondaryAction() -> some View {
+        buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+    }
+
+    func errorAlert(_ title: String, message: Binding<String?>) -> some View {
+        alert(title, isPresented: Binding(
+            get: { message.wrappedValue != nil },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(message.wrappedValue ?? "")
         }
     }
 }
 
-struct SeasonStrip: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+struct CardTitle: View {
+    private let title: String
 
-    let current: Season
-    let intervals: SeasonalWatering?
-
-    @ViewBuilder
-    var body: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 6) {
-                ForEach(Season.allCases, id: \.self) { season in
-                    accessibilityRow(for: season)
-                }
-            }
-        } else {
-            HStack(spacing: 8) {
-                ForEach(Season.allCases, id: \.self) { season in
-                    compactCell(for: season)
-                }
-            }
-        }
+    init(_ title: String) {
+        self.title = title
     }
 
-    private func compactCell(for season: Season) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: season.systemImage)
-                .font(.body.weight(.semibold))
-                .symbolRenderingMode(.hierarchical)
-            Text(season.displayName)
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
-            if let intervals {
-                Text("\(intervals.interval(for: season))d")
-                    .font(.caption.monospacedDigit())
+    var body: some View {
+        Text(title)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct FactRow: View {
+    let title: String
+    let value: String
+    let systemImage: String
+    var color = BotanicalTheme.tint
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
+                .frame(minWidth: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
+                Text(value)
             }
         }
-        .foregroundStyle(season == current ? BotanicalTheme.tint : .secondary)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(
-            season == current ? BotanicalTheme.tint.opacity(0.12) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(for: season))
-    }
-
-    private func accessibilityRow(for season: Season) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(season.displayName, systemImage: season.systemImage)
-                .font(.body.weight(.semibold))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(season == current ? BotanicalTheme.tint : .secondary)
-
-            if let intervals {
-                Text("\(intervals.interval(for: season)) days")
-                    .font(.body.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            season == current ? BotanicalTheme.tint.opacity(0.12) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(for: season))
-    }
-
-    private func accessibilityLabel(for season: Season) -> String {
-        let currentText = season == current ? ", current season" : ""
-        guard let intervals else { return "\(season.displayName)\(currentText)" }
-        return "\(season.displayName), initial check every \(intervals.interval(for: season)) days\(currentText)"
     }
 }
 
-struct StatusPill: View {
-    let status: CareDueStatus
+/// When the next soil check is due, in the same words and colors on every screen.
+struct CareStatusLabel: View {
+    let recommendation: CareRecommendation
 
     var body: some View {
-        Text(status.title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(background, in: Capsule())
-    }
-
-    private var foreground: Color {
-        switch status {
-        case .overdue: BotanicalTheme.attention
-        case .today: BotanicalTheme.water
-        case .upcoming: .secondary
-        }
-    }
-
-    private var background: Color {
-        foreground.opacity(0.12)
-    }
-}
-
-struct CareToast: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    let message: String
-    let undo: () -> Void
-
-    var body: some View {
-        Group {
-            if reduceTransparency {
-                content
-                    .background(
-                        BotanicalTheme.elevatedSurface,
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    )
-                    .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
-            } else {
-                content
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
-            }
-        }
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var content: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-            Text(message)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2)
-            Spacer(minLength: 8)
-            Button("Undo", action: undo)
-                .font(.subheadline.weight(.semibold))
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
+        Label(
+            recommendation.displayStatus,
+            systemImage: recommendation.status.isDue ? "exclamationmark.circle.fill" : "calendar"
+        )
+        .foregroundStyle(recommendation.status.isDue ? BotanicalTheme.attention : .secondary)
     }
 }

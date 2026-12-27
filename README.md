@@ -5,30 +5,30 @@ Plants is a private, adaptive houseplant care companion for iOS 26. It replaces 
 Built with SwiftUI, SwiftData, native Liquid Glass controls, and SF Symbols.
 
 <p align="center">
-  <img src="docs/screenshots/01-today.jpg" alt="Today care overview" width="220">
-  <img src="docs/screenshots/02-garden.jpg" alt="Searchable Garden photo grid" width="220">
-  <img src="docs/screenshots/03-plant-detail.jpg" alt="Adaptive plant detail" width="220">
+  <img src="docs/screenshots/01-today.jpg" alt="Today, with the plants to check" width="220">
+  <img src="docs/screenshots/02-soil-check.jpg" alt="One question per plant: dry or still damp" width="220">
+  <img src="docs/screenshots/03-watered.jpg" alt="Watering saved, with a quick photo offered" width="220">
 </p>
 <p align="center">
-  <img src="docs/screenshots/04-care-plan-history.jpg" alt="Care notes and history" width="220">
-  <img src="docs/screenshots/05-check-soil.jpg" alt="Soil-check outcomes" width="220">
-  <img src="docs/screenshots/06-add-plant.jpg" alt="Photo-first Add Plant flow" width="220">
+  <img src="docs/screenshots/04-photo-check.jpg" alt="Photo check that found yellow leaves and updated the care plan" width="220">
+  <img src="docs/screenshots/05-plant.jpg" alt="Plant page" width="220">
+  <img src="docs/screenshots/06-garden.jpg" alt="Garden photo grid" width="220">
 </p>
 <p align="center">
-  <img src="docs/screenshots/07-settings.jpg" alt="ChatGPT and recovery settings" width="220">
+  <img src="docs/screenshots/07-add-plant.jpg" alt="Adding a plant" width="220">
 </p>
 
 ## Features
 
-- **Today and Garden.** Today prioritizes due and upcoming soil checks. Garden provides a searchable, sortable photo grid with native per-tab navigation.
+- **Today and Garden.** Today lists the plants to check, what is done and what is coming up. **Check All** walks through every due plant. Garden is a searchable, sortable photo grid.
 - **Adaptive care timing.** Species-specific seasonal intervals provide the starting point. Logged watering cycles then teach the app how quickly each plant actually dries in its current pot, substrate, light, temperature, and humidity.
-- **Check soil, then act.** Every reminder offers **Dry, watered**, **Still damp**, or **Remind tomorrow**. Damp observations schedule a short recheck; snoozes do not distort the learned interval.
-- **Growth-aware feeding.** Fertilizer reminders respect active, resting, or automatic growth state. Feeding is offered with watering only after the user confirms the potting mix is ready.
+- **Check soil, then act.** One question per plant: **Dry**, **Still damp**, or **Remind me tomorrow**. The first tap saves. Damp soil schedules a short recheck and never moves a check closer than planned; snoozes do not distort the learned interval.
+- **Growth-aware feeding.** Fertilizer reminders respect active, resting, or automatic growth state. Feeding is offered after a watering is saved, and only for new growth.
 - **Photo identification.** ChatGPT identifies plants with structured output for identity, seasonal check baselines, feeding, light, toxicity, and care notes. Uncertain or malformed results are never saved silently.
-- **Watering photos.** In Check Soil, choose **Dry, watered**. Add a photo from the camera or library. Tap **Analyze with ChatGPT** for a review. You choose whether to apply suggested changes when saving. Photos are attached to watering history and open at full size.
+- **Photo checks.** After a watering, tap **Take Photo**. While you are signed in, ChatGPT looks for problems, explains what it sees and updates the care plan. The check continues if you leave the screen. **Keep My Old Plan** reverts the changes. Photos stay in the plant’s history.
 - **Sign in with ChatGPT.** Both photo features use the same account. You can still add a plant manually, save a photo and track care while signed out.
-- **Actionable notifications.** One pending soil-check reminder is maintained per plant at the chosen local time. Notification actions mirror the in-app outcomes and normal taps deep-link to the plant.
-- **Safe local history.** Photos, plants, and care events stay in SwiftData. Every care action provides Undo, and migration failures show recovery options instead of deleting the database.
+- **Actionable notifications.** One pending soil-check reminder is maintained per plant at the chosen local time. Notification actions mirror the in-app outcomes and a tap opens the soil check, starting with that plant. A check that is still due reminds again at the next reminder time after you open the app.
+- **Safe local history.** Photos, plants, and care events stay in SwiftData. Every care action provides Undo, history entries can be deleted, and migration failures show recovery options instead of deleting the database.
 - **Native accessibility.** Dynamic Type, VoiceOver summaries, dark mode, Reduce Motion, Reduce Transparency, semantic colors, and 44-point controls are built in.
 
 ## How recommendations work
@@ -38,7 +38,7 @@ Built with SwiftUI, SwiftData, native Liquid Glass controls, and SF Symbols.
 3. After at least two valid cycles, the median of up to three recent watering cycles from the current season becomes authoritative.
 4. A damp-soil result schedules a recheck after 20% of the predicted interval, clamped to 1–3 days.
 5. When the feeding interval elapses, Today and the next soil reminder flag a feeding check. In automatic mode, confirm new growth each time, including winter. Resting plants and zero-day feeding intervals suppress the prompt. Logging watering never implies feeding.
-6. A photo review can move the next check up by at most 25% or extend an enabled feeding interval by up to 14 days. It cannot mark feed as applied or replace seasonal estimates. Undo removes the watering photo and restores the previous plan.
+6. A photo check that finds a problem can move the next check by at most 25% in either direction, or extend an enabled feeding interval by up to 14 days. It applies automatically, unless the plan changed in the meantime. It cannot mark feed as applied or replace seasonal estimates. Undoing the watering removes the photo and restores the previous plan.
 
 These recommendations are prompts to observe the plant and potting mix, not instructions to water blindly.
 
@@ -86,7 +86,7 @@ The test target covers adaptive intervals, season and hemisphere mapping, fertil
 ## Privacy
 
 - Plant data, photos, settings, and care history are stored locally.
-- While signed in, selecting a photo in Add Plant sends it to OpenAI for identification. Watering photos stay local unless you request analysis. Analysis sends the current photo, plant names, season, growth setting and care intervals to OpenAI with storage disabled.
+- While signed in, selecting a photo in Add Plant sends it to OpenAI for identification. A photo added after a watering is also sent, with the plant names, season, growth setting and care intervals. Storage is disabled. While signed out, photos stay on the device.
 - ChatGPT credentials use the device-only Keychain. Disconnect clears the local session and requests revocation. Manage usage opens ChatGPT settings.
 - Upgrading removes the previous provider’s key from this app’s device storage. It does not revoke keys with the provider.
 - There is no Plants account, analytics backend, location access, or weather integration.

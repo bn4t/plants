@@ -9,9 +9,9 @@ enum CareCheckOutcome: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var title: String {
         switch self {
-        case .dryAndWatered: "Dry, watered"
+        case .dryAndWatered: "Dry, I watered it"
         case .stillDamp: "Still damp"
-        case .remindTomorrow: "Remind tomorrow"
+        case .remindTomorrow: "Remind me tomorrow"
         }
     }
 
@@ -33,17 +33,9 @@ enum GrowthState: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var title: String {
         switch self {
-        case .automatic: "Automatic"
-        case .active: "Actively growing"
+        case .automatic: "Follow the season"
+        case .active: "Growing now"
         case .resting: "Resting"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .automatic: "wand.and.sparkles"
-        case .active: "leaf.fill"
-        case .resting: "pause.circle"
         }
     }
 }
@@ -53,11 +45,11 @@ enum CareDueStatus: Equatable, Sendable {
     case today
     case upcoming(days: Int)
 
-    var title: String {
+    var relativeDay: String {
         switch self {
-        case .overdue(let days): "Overdue by \(days) \(days == 1 ? "day" : "days")"
-        case .today: "Check today"
-        case .upcoming(let days): days == 1 ? "Check tomorrow" : "Check in \(days) days"
+        case .overdue(let days): days == 1 ? "due yesterday" : "due \(days) days ago"
+        case .today: "today"
+        case .upcoming(let days): days == 1 ? "tomorrow" : "in \(days) days"
         }
     }
 
@@ -81,19 +73,10 @@ struct CareRecommendation: Equatable, Sendable {
     let availableActions: [CareCheckOutcome]
 
     var displayStatus: String {
-        switch status {
-        case .overdue, .today:
-            status.title
-        case .upcoming(let days):
-            switch days {
-            case 1:
-                "Check tomorrow"
-            case 2...7:
-                "Check in \(days) days"
-            default:
-                "Check \(dueDate.formatted(.dateTime.month(.abbreviated).day()))"
-            }
+        if case .upcoming(let days) = status, days > 7 {
+            return "Check \(dueDate.formatted(.dateTime.month(.abbreviated).day()))"
         }
+        return "Check \(status.relativeDay)"
     }
 }
 

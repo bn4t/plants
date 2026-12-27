@@ -1,82 +1,82 @@
-import PhotosUI
 import SwiftData
 import SwiftUI
 import UIKit
 import UserNotifications
 
 private enum AddPlantStep {
-    case choosePhoto
-    case connect(Data)
-    case identifying(Data)
-    case confirm(Data)
-    case failed(Data, String)
+    case photo
+    case identifying
+    case details
 }
 
-private enum LastWateredChoice: String, CaseIterable, Identifiable {
-    case unknown
-    case today
-    case anotherDate
+/// What ChatGPT made of the photo. Every case except `settled` shows a card above the form.
+private enum PhotoCheck: Equatable {
+    /// ChatGPT has not seen the photo.
+    case offered
+    case failed(String, Recovery)
+    /// A low-confidence guess, which only counts after a yes.
+    case unsure(PlantIdentification)
+    /// Identified, but the person had already typed another name.
+    case differentName(String)
+    case settled
 
-    var id: String { rawValue }
+    enum Recovery {
+        case signIn
+        case manageUsage
+        case anotherPhoto
+        case tryAgain
 
-    var title: String {
-        switch self {
-        case .unknown: "Not sure"
-        case .today: "Today"
-        case .anotherDate: "Choose date"
+        init(_ error: Error) {
+            switch error {
+            case let error as ChatGPTError where error.needsSignIn: self = .signIn
+            case ChatGPTError.http(429): self = .manageUsage
+            case ChatGPTError.response, is IdentificationError: self = .anotherPhoto
+            default: self = .tryAgain
+            }
         }
     }
 }
 
+private enum LastWateredChoice: String, CaseIterable, Identifiable {
+    case unknown = "Not sure"
+    case today = "Today"
+    case anotherDate = "Choose date"
+
+    var id: String { rawValue }
+}
+
 struct AddPlantView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(AppRouter.self) private var router
     @Query private var existingPlants: [Plant]
+    private let chat = ChatGPT.shared
 
-    @State private var step: AddPlantStep = .choosePhoto
-    @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var capturedImage: UIImage?
-    @State private var showingCamera = false
-    @State private var showingAdvanced = false
-    @State private var draft = PlantDraft(identification: .manualFallback)
-    @State private var lastWateredChoice: LastWateredChoice = .unknown
+    @State private var step = AddPlantStep.photo
+    @State private var source: PhotoSource?
+    @State private var photo: Data?
+    @State private var photoCheck = PhotoCheck.settled
+    /// The result the plant is saved with. Uncertain results get here only after a yes.
+    @State private var identified: PlantIdentification?
+    @State private var name = ""
+    @State private var wateringTrigger = Plant.defaultWateringTrigger
+    @State private var lastWateredChoice = LastWateredChoice.unknown
     @State private var lastWateredDate = Date.now
     @State private var isConnecting = false
     @State private var isSaving = false
     @State private var errorMessage: String?
-    @State private var notificationPrimerPlant: Plant?
+    @State private var firstPlant: Plant?
     @State private var showingDiscardConfirmation = false
-    @State private var didIdentify = false
+    @FocusState private var isNameFocused: Bool
 
     var body: some View {
-        Group {
+        ZStack {
             switch step {
-            case .confirm(let photo):
-                confirmation(photo: photo)
-            default:
-                ScrollView {
-                    switch step {
-                    case .choosePhoto:
-                        photoChooser
-                            .task(id: selectedPhotoItem) {
-                                guard let item = selectedPhotoItem else { return }
-                                await loadPhoto(item)
-                            }
-                    case .connect(let photo):
-                        connectionPrompt(photo: photo)
-                    case .identifying(let photo):
-                        identifying(photo: photo)
-                            .task { await identify(photo: photo) }
-                    case .failed(let photo, let message):
-                        failure(photo: photo, message: message)
-                    case .confirm:
-                        EmptyView()
-                    }
-
-                }
-                .contentMargins(16, for: .scrollContent)
+            case .photo: photoStep
+            case .identifying: identifyingStep
+            case .details: detailsStep
             }
         }
         .background(BotanicalTheme.background)
@@ -85,369 +85,487 @@ struct AddPlantView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel", action: cancel)
-                    .disabled(isSaving)
+                if step == .details {
+                    Button("Back", systemImage: "chevron.backward") { step = .photo }
+                        .disabled(isSaving)
+                } else {
+                    Button("Cancel", action: cancel)
+                }
             }
-            if case .confirm = step {
+            if step == .details {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .fontWeight(.semibold)
                         .disabled(!canSave || isSaving)
                 }
             }
         }
-        .onChange(of: capturedImage) { _, image in
-            guard let image else { return }
-            use(image)
+        .interactiveDismissDisabled(hasUnsavedWork)
+        .onChange(of: step) {
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
-        .interactiveDismissDisabled(hasProgress)
-        .fullScreenCover(isPresented: $showingCamera) {
-            CameraPicker(image: $capturedImage)
-                .ignoresSafeArea()
-        }
-        .sheet(item: $notificationPrimerPlant) { plant in
+        .photoSource($source) { data in use(data) }
+        .sheet(item: $firstPlant) { plant in
             NotificationPrimerView(plant: plant) {
-                notificationPrimerPlant = nil
-                dismiss()
+                firstPlant = nil
+                finish(plant)
             }
             .interactiveDismissDisabled()
         }
-        .alert("Could not continue", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
+        .errorAlert("Could not save plant", message: $errorMessage)
         .alert("Discard this plant?", isPresented: $showingDiscardConfirmation) {
             Button("Discard Plant", role: .destructive) { dismiss() }
             Button("Keep Editing", role: .cancel) {}
         } message: {
-            Text("The selected photo, identification result, and any edits will be lost.")
+            Text("The photo and anything you typed will be lost.")
         }
     }
 
-    private var photoChooser: some View {
-        VStack(spacing: 24) {
-            Spacer(minLength: 24)
-            ZStack {
-                RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .fill(BotanicalTheme.tint.opacity(0.1))
-                    .aspectRatio(4 / 3, contentMode: .fit)
-                    .frame(maxHeight: dynamicTypeSize.isAccessibilitySize ? 210 : 280)
-                Image(systemName: "camera.macro")
-                    .font(.system(size: 72, weight: .light))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(BotanicalTheme.tint)
-            }
-            .accessibilityHidden(true)
+    // MARK: Photo
 
-            VStack(spacing: 8) {
-                Text("Start with a clear photo")
-                    .font(.title2.bold())
-                Text("Fill the frame with the leaves and photograph the plant in good light.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            if ChatGPT.shared.connected {
-                Link("Identify using ChatGPT plan · Manage usage", destination: ChatGPT.usageURL)
-                    .font(.footnote)
-            }
-
-            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                Label("Choose Photo", systemImage: "photo.on.rectangle")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button {
-                    showingCamera = true
-                } label: {
-                    Label("Take Photo", systemImage: "camera.fill")
-                        .frame(maxWidth: .infinity)
+    private var photoStep: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                if let photo {
+                    preview(photo)
+                } else {
+                    Image(systemName: "camera.macro")
+                        .font(.system(size: 72, weight: .light))
+                        .foregroundStyle(BotanicalTheme.tint)
+                        .padding(.vertical, 24)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-            }
-
-            Button {
-                draft = PlantDraft(identification: .manualFallback)
-                step = .confirm(Data())
-            } label: {
-                Label("Enter details without a photo", systemImage: "square.and.pencil")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(BotanicalTheme.tint)
-        }
-    }
-
-    private func connectionPrompt(photo: Data) -> some View {
-        VStack(spacing: 20) {
-            photoPreview(photo, height: previewHeight(regular: 260))
-            ContentUnavailableView {
-                Label("Connect for plant identification", systemImage: "sparkles")
-            } description: {
-                Text("Sign in to send this photo to ChatGPT, or enter details manually to keep it on this device.")
-            } actions: {
-                Button {
-                    Task { await connectAndIdentify(photo: photo) }
-                } label: {
-                    if isConnecting {
-                        ProgressView("Signing in…")
-                    } else {
-                        Text("Continue with ChatGPT")
-                    }
+                VStack(spacing: 8) {
+                    Text("Take a photo of your plant")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Get the leaves in frame, in good light.")
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.glassProminent)
-                .disabled(isConnecting || ChatGPT.shared.busy)
+                .multilineTextAlignment(.center)
+                if chat.connected { sendingNote }
+                photoButtons
+            }
+            .frame(maxWidth: .infinity)
+            .padding(16)
+        }
+    }
 
-                Button {
-                    draft = PlantDraft(identification: .manualFallback)
-                    step = .confirm(photo)
-                } label: {
-                    Label("Enter details manually", systemImage: "square.and.pencil")
+    private var sendingNote: some View {
+        VStack(spacing: 0) {
+            Text("Using ChatGPT plan. Your photo is sent to OpenAI to identify it.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Link(destination: ChatGPT.usageURL) {
+                Text("Manage usage")
+                    .fontWeight(.medium)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .font(.footnote)
+    }
+
+    private var photoButtons: some View {
+        VStack(spacing: 12) {
+            if PhotoSource.hasCamera {
+                Button { source = .camera } label: {
+                    Label("Take Photo", systemImage: "camera.fill").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
-                .disabled(isConnecting)
+                .prominentAction()
+            }
+            Button { source = .library } label: {
+                Label("Choose from Library", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+            }
+            .secondaryAction()
+            if photo != nil {
+                Button { step = .details } label: { wideLabel("Keep This Photo") }
+                    .secondaryAction()
+            }
+            Button(action: addWithoutPhoto) {
+                Text("Add Without Photo")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
         }
+        .fontWeight(.semibold)
     }
 
-    private func identifying(photo: Data) -> some View {
-        VStack(spacing: 18) {
-            ZStack {
-                photoPreview(photo, height: previewHeight(regular: 280))
-                Rectangle()
-                    .fill(.black.opacity(0.28))
-                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-            }
+    // MARK: Identifying
 
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Identifying your plant")
-                    .font(.title3.bold())
-                Text("Swiss Cheese Plant")
-                    .font(.headline)
-                Text("Monstera deliciosa")
-                    .font(.subheadline)
-                Text("Preparing an adaptive care plan")
-                    .font(.body)
+    private var identifyingStep: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                if let photo { preview(photo) }
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("Identifying your plant…")
+                        .font(.title3.bold())
+                }
+                .accessibilityElement(children: .combine)
+                Button(action: enterNameMyself) { wideLabel("Enter Name Myself") }
+                    .secondaryAction()
             }
-            .contentSurface()
-            .redacted(reason: .placeholder)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Identifying plant")
+            .padding(16)
         }
+        // Leaving this step cancels the request.
+        .task { await identify() }
     }
 
-    private func confirmation(photo: Data) -> some View {
+    // MARK: Details
+
+    private var detailsStep: some View {
         Form {
-            if !photo.isEmpty {
-                Section {
-                    photoPreview(photo, height: previewHeight(regular: 230))
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-            }
-
-            if didIdentify && draft.confidence == .low {
-                Section {
-                    Label(
-                        "Identification confidence is low. Check the name before saving.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
-                }
-            }
-
-            Section {
-                TextField("Common name", text: $draft.commonName)
-                TextField("Scientific name", text: $draft.scientificName)
-                    .textInputAutocapitalization(.never)
-                TextField("When is the potting mix dry enough?", text: $draft.wateringTrigger, axis: .vertical)
-            } header: {
-                Label("Identity and soil trigger", systemImage: "leaf")
-            }
-
-            Section {
-                Picker("When?", selection: $lastWateredChoice) {
-                    ForEach(LastWateredChoice.allCases) { choice in
-                        Text(choice.title).tag(choice)
-                    }
-                }
-                if lastWateredChoice == .anotherDate {
-                    DatePicker("Date", selection: $lastWateredDate, in: ...Date.now, displayedComponents: .date)
-                        .datePickerStyle(.graphical)
-                }
-                Text(lastWateredChoice == .unknown
-                     ? "Plants will ask you to check the soil today."
-                     : "This starts the first soil-check estimate.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } header: {
-                Label("Last watered", systemImage: "drop")
-            }
-
-            Section {
-                DisclosureGroup("Advanced care plan", isExpanded: $showingAdvanced) {
-                    SeasonStrip(
-                        current: settings.season,
-                        intervals: draft.seasonalWatering
-                    )
-                    ForEach(Season.allCases, id: \.self) { season in
-                        seasonalStepper(season)
-                    }
-                    Divider()
-                    Stepper(
-                        draft.fertilizingInterval == 0
-                            ? "No feeding reminders"
-                            : "Feed every \(draft.fertilizingInterval) days while growing",
-                        value: $draft.fertilizingInterval,
-                        in: 0...120
-                    )
-                    TextField("Feeding guidance", text: $draft.fertilizingNotes, axis: .vertical)
-                    TextField("General care note", text: $draft.careNote, axis: .vertical)
-                }
-            } footer: {
-                Text("Review the name and soil trigger, then tap Save.")
-            }
+            photoSection
+            photoCheckCard
+            nameSection
+            lastWateredSection
+            Section { wateringTriggerMenu }
+            if let identified { careSection(identified) }
         }
         .scrollContentBackground(.hidden)
+        .onAppear {
+            // While a card asks something, the keyboard would cover it.
+            if name.isEmpty && photoCheck == .settled { isNameFocused = true }
+        }
     }
 
-    private func failure(photo: Data, message: String) -> some View {
-        VStack(spacing: 20) {
-            photoPreview(photo, height: previewHeight(regular: 260))
-            ContentUnavailableView {
-                Label("Identification did not finish", systemImage: "wifi.exclamationmark")
-            } description: {
-                Text(message)
-            } actions: {
-                Button {
-                    step = .identifying(photo)
-                } label: {
-                    Label("Try Again", systemImage: "arrow.clockwise")
+    private var photoSection: some View {
+        Section {
+            VStack(spacing: 4) {
+                if let photo { preview(photo) }
+                PhotoMenu(title: photo == nil ? "Add Photo" : "Change Photo", source: $source)
+                    .fontWeight(.medium)
+                    .frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var nameSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                rowTitle("Name")
+                    .accessibilityHidden(true)
+                TextField("For example, Monstera", text: $name)
+                    .font(.title3)
+                    .textInputAutocapitalization(.words)
+                    .submitLabel(.done)
+                    .focused($isNameFocused)
+                    .accessibilityLabel("Name")
+                if let species = identified?.scientificName, !species.isEmpty, species != trimmedName {
+                    Text(species)
+                        .font(.subheadline)
+                        .italic()
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.glassProminent)
-                Button {
-                    draft = PlantDraft(identification: .manualFallback)
-                    step = .confirm(photo)
-                } label: {
-                    Label("Enter details manually", systemImage: "square.and.pencil")
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { isNameFocused = true }
+        }
+    }
+
+    private var lastWateredSection: some View {
+        Section {
+            Picker("Last watered", selection: $lastWateredChoice) {
+                ForEach(LastWateredChoice.allCases) { Text($0.rawValue).tag($0) }
+            }
+            if lastWateredChoice == .anotherDate {
+                DatePicker("Date", selection: $lastWateredDate, in: ...Date.now, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+            }
+            LabeledContent("First soil check", value: firstCheckText)
+        }
+    }
+
+    /// A menu with its own label, because a picker row cuts off ChatGPT's longer sentences.
+    private var wateringTriggerMenu: some View {
+        Menu {
+            Picker("Water when", selection: $wateringTrigger) {
+                ForEach(wateringTriggers, id: \.self) { Text(Plant.drynessRule(in: $0)).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    rowTitle("Water when")
+                    Text(Plant.drynessRule(in: wateringTrigger))
+                        .foregroundStyle(Color.primary)
                 }
-                .buttonStyle(.glass)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Water when")
+        .accessibilityValue(Plant.drynessRule(in: wateringTrigger))
+    }
+
+    private func careSection(_ plan: PlantIdentification) -> some View {
+        Section {
+            FactRow(title: "Light", value: LightLevel.title(for: plan.lightRequirement), systemImage: "sun.max")
+            FactRow(
+                title: "Feeding",
+                value: plan.fertilizingIntervalDaysGrowingSeason == 0
+                    ? "No reminders" : "Every \(plan.fertilizingIntervalDaysGrowingSeason) days while growing",
+                systemImage: "leaf.fill", color: BotanicalTheme.feeding
+            )
+            FactRow(
+                title: "Pet safety", value: plan.toxicityNote.isEmpty ? "Not known" : plan.toxicityNote,
+                systemImage: "pawprint"
+            )
+        } header: {
+            Text("Care guide from ChatGPT")
+        } footer: {
+            Text("You can change all of this later with Edit Plant.")
+        }
+    }
+
+    // MARK: ChatGPT card
+
+    @ViewBuilder
+    private var photoCheckCard: some View {
+        switch photoCheck {
+        case .settled:
+            EmptyView()
+        case .offered:
+            if chat.connected {
+                card("Not sure what it is?", "ChatGPT can identify it. Your photo is sent to OpenAI.") {
+                    Button { step = .identifying } label: { wideLabel("Identify with ChatGPT") }
+                        .prominentAction()
+                }
+            } else {
+                card("Not sure what it is?", "ChatGPT can identify it with an eligible plan.") { signIn }
+            }
+        case .failed(let message, let recovery):
+            card(
+                recovery == .signIn ? "ChatGPT needs you to sign in" : "ChatGPT couldn’t identify it",
+                "\(message) You can also type the name below."
+            ) { recoveryButtons(recovery) }
+        case .unsure(let guess):
+            card("ChatGPT isn’t sure", "Its best guess is \(guess.name). Is that right?") {
+                Button { accept(guess) } label: { wideLabel("Yes") }
+                    .prominentAction()
+                Button(action: enterNameMyself) { wideLabel("Enter Name Myself") }
+                    .secondaryAction()
+            }
+        case .differentName(let found):
+            card("This looks like \(found)", "You typed another name. The care guide fits \(found) either way.") {
+                Button {
+                    name = found
+                    photoCheck = .settled
+                } label: { wideLabel("Use “\(found)”") }
+                    .prominentAction()
+                Button { photoCheck = .settled } label: { wideLabel("Keep My Name") }
+                    .secondaryAction()
             }
         }
+    }
+
+    private func card(
+        _ title: String, _ message: String, @ViewBuilder actions: () -> some View
+    ) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    CardTitle(title)
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                actions()
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    @ViewBuilder
+    private var signIn: some View {
+        Text("Your photo is sent to OpenAI. Your browser may show an HTTP warning when it returns to Plants. That’s expected.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        Button { Task { await connectAndIdentify() } } label: {
+            if isConnecting {
+                ProgressView("Signing in…").frame(maxWidth: .infinity)
+            } else {
+                wideLabel("Continue with ChatGPT")
+            }
+        }
+        .prominentAction()
+        .disabled(chat.busy)
+    }
+
+    @ViewBuilder
+    private func recoveryButtons(_ recovery: PhotoCheck.Recovery) -> some View {
+        switch recovery {
+        case .signIn:
+            signIn
+        case .manageUsage:
+            Link(destination: ChatGPT.usageURL) { wideLabel("Manage usage") }
+                .prominentAction()
+            Button { step = .identifying } label: { wideLabel("Try Again") }
+                .secondaryAction()
+        case .anotherPhoto:
+            Button { step = .photo } label: { wideLabel("Choose Another Photo") }
+                .prominentAction()
+        case .tryAgain:
+            Button { step = .identifying } label: { wideLabel("Try Again") }
+                .prominentAction()
+        }
+    }
+
+    // MARK: Building blocks
+
+    private func preview(_ photo: Data) -> some View {
+        PlantPhotoView(photoData: photo, cornerRadius: BotanicalTheme.cardRadius)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? 160 : 240)
+    }
+
+    private func wideLabel(_ title: String) -> some View {
+        Text(title)
+            .fontWeight(.semibold)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func rowTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline)
+            .foregroundStyle(Color.secondary)
+    }
+
+    // MARK: Values
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var plan: PlantIdentification {
+        identified ?? .manualFallback
     }
 
     private var canSave: Bool {
-        !draft.commonName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !draft.wateringTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if case .unsure = photoCheck { return false }
+        return !trimmedName.isEmpty && !isConnecting
     }
 
-    private var hasProgress: Bool {
-        switch step {
-        case .connect, .identifying, .confirm, .failed:
-            true
-        case .choosePhoto:
-            false
+    private var hasUnsavedWork: Bool {
+        photo != nil || !trimmedName.isEmpty
+    }
+
+    private var wateringTriggers: [String] {
+        let presets = [
+            "Water when the soil surface is dry",
+            Plant.defaultWateringTrigger,
+            "Water when the soil is completely dry"
+        ]
+        guard let suggested = identified?.wateringTrigger, !presets.contains(suggested) else { return presets }
+        return [suggested] + presets
+    }
+
+    private var lastWatered: Date? {
+        switch lastWateredChoice {
+        case .unknown: return nil
+        case .today: return Date.now
+        case .anotherDate: return lastWateredDate
         }
     }
 
+    /// A new plant never starts late, however long ago it was watered.
+    private var firstCheck: Date {
+        func reminder(_ days: Int, after date: Date) -> Date {
+            CareRecommendationEngine.reminderDate(
+                addingDays: days, to: date, hour: settings.reminderHour, minute: settings.reminderMinute
+            )
+        }
+        let today = reminder(0, after: .now)
+        guard let lastWatered else { return today }
+        return max(today, reminder(plan.seasonalWatering.interval(for: settings.season), after: lastWatered))
+    }
+
+    private var firstCheckText: String {
+        Calendar.current.isDateInToday(firstCheck)
+            ? "Today"
+            : firstCheck.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+
+    // MARK: Actions
+
+    /// Only a photo chosen on the first step, which says so, goes straight to ChatGPT.
+    private func use(_ data: Data) {
+        photo = data
+        if step == .photo {
+            clearIdentification()
+            photoCheck = .offered
+            step = chat.connected ? .identifying : .details
+        } else if identified == nil {
+            photoCheck = .offered
+        }
+    }
+
+    private func addWithoutPhoto() {
+        photo = nil
+        clearIdentification()
+        photoCheck = .settled
+        step = .details
+    }
+
+    private func enterNameMyself() {
+        photoCheck = .settled
+        step = .details
+        isNameFocused = true
+    }
+
     private func cancel() {
-        if hasProgress {
+        if hasUnsavedWork {
             showingDiscardConfirmation = true
         } else {
             dismiss()
         }
     }
 
-    private func photoPreview(_ data: Data, height: CGFloat) -> some View {
-        PlantPhotoView(photoData: data.isEmpty ? nil : data, cornerRadius: 28)
-            .frame(height: height)
+    /// Takes out what ChatGPT filled in and leaves what the person typed.
+    private func clearIdentification() {
+        guard let old = identified else { return }
+        if trimmedName == old.name { name = "" }
+        if wateringTrigger == old.wateringTrigger { wateringTrigger = Plant.defaultWateringTrigger }
+        identified = nil
     }
 
-    private func previewHeight(regular: CGFloat) -> CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? min(regular, 200) : regular
-    }
-
-    private func seasonalStepper(_ season: Season) -> some View {
-        Stepper(value: seasonalIntervalBinding(for: season), in: 1...60) {
-            Label(
-                "\(season.displayName): \(draft.seasonalWatering.interval(for: season)) days",
-                systemImage: season.systemImage
-            )
-            .font(.subheadline)
-        }
-    }
-
-    private func seasonalIntervalBinding(for season: Season) -> Binding<Int> {
-        Binding(
-            get: { draft.seasonalWatering.interval(for: season) },
-            set: { value in
-                switch season {
-                case .spring: draft.seasonalWatering.spring = value
-                case .summer: draft.seasonalWatering.summer = value
-                case .autumn: draft.seasonalWatering.autumn = value
-                case .winter: draft.seasonalWatering.winter = value
-                }
-            }
-        )
-    }
-
-    private func loadPhoto(_ item: PhotosPickerItem) async {
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data)
-            else {
-                throw AddPlantError.unreadablePhoto
-            }
-            guard !Task.isCancelled, selectedPhotoItem == item, case .choosePhoto = step else { return }
-            selectedPhotoItem = nil
-            use(image)
-        } catch {
-            guard !Task.isCancelled, selectedPhotoItem == item, case .choosePhoto = step else { return }
-            selectedPhotoItem = nil
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    private func use(_ image: UIImage) {
-        guard let data = PhotoProcessor.process(image) else {
-            errorMessage = AddPlantError.unreadablePhoto.localizedDescription
-            return
-        }
-        if ChatGPT.shared.connected {
-            step = .identifying(data)
+    private func accept(_ result: PlantIdentification) {
+        identified = result
+        // Keep a rule that was picked by hand. ChatGPT's is in the menu too.
+        if wateringTrigger == Plant.defaultWateringTrigger { wateringTrigger = result.wateringTrigger }
+        if trimmedName.isEmpty || trimmedName.localizedCaseInsensitiveCompare(result.name) == .orderedSame {
+            name = result.name
+            photoCheck = .settled
         } else {
-            step = .connect(data)
+            photoCheck = .differentName(result.name)
         }
     }
 
-    private func connectAndIdentify(photo: Data) async {
+    private func connectAndIdentify() async {
         isConnecting = true
         defer { isConnecting = false }
         do {
-            try await ChatGPT.shared.connect()
-            step = .identifying(photo)
+            try await chat.connect()
+            // Someone who went back while the browser finished has not asked to send this photo.
+            if step == .details { step = .identifying }
         } catch ChatGPTBrowserError.cancelled {
             return
         } catch {
-            errorMessage = error.localizedDescription
+            photoCheck = .failed(error.localizedDescription, .signIn)
         }
     }
 
-    private func identify(photo: Data) async {
+    private func identify() async {
+        guard let photo else { return }
         do {
-            let json = try await ChatGPT.shared.inspect(
+            // ChatGPT handles one photo at a time, and a watering photo may still be in progress.
+            while chat.busy { try await Task.sleep(for: .milliseconds(200)) }
+            let json = try await chat.inspect(
                 photo: photo,
                 prompt: PlantIdentification.prompt(
                     hemisphere: settings.hemisphere, month: Date.now.formatted(.dateTime.month(.wide))
@@ -455,18 +573,17 @@ struct AddPlantView: View {
                 schema: PlantIdentification.schema
             )
             let result = try PlantIdentification.parse(json)
-            try Task.checkCancellation()
-            draft = PlantDraft(identification: result)
-            didIdentify = true
-            step = .confirm(photo)
-        } catch is CancellationError {
-            // Leaving the step at .identifying would pin the spinner forever.
-            if case .identifying = step {
-                step = .failed(photo, "The request was cancelled.")
+            guard !Task.isCancelled, step == .identifying else { return }
+            if result.confidence == .low {
+                photoCheck = .unsure(result)
+            } else {
+                accept(result)
             }
         } catch {
-            step = .failed(photo, error.localizedDescription)
+            guard !Task.isCancelled, step == .identifying else { return }
+            photoCheck = .failed(error.localizedDescription, PhotoCheck.Recovery(error))
         }
+        step = .details
     }
 
     private func save() async {
@@ -475,147 +592,120 @@ struct AddPlantView: View {
         defer { isSaving = false }
         let isFirstPlant = existingPlants.isEmpty
 
-        let photo: Data?
-        if case .confirm(let data) = step, !data.isEmpty {
-            photo = data
-        } else {
-            photo = nil
-        }
         let plant = Plant(
-            commonName: draft.commonName.trimmingCharacters(in: .whitespacesAndNewlines),
-            scientificName: draft.scientificName.trimmingCharacters(in: .whitespacesAndNewlines),
+            commonName: trimmedName,
+            scientificName: plan.scientificName,
             photo: photo,
-            wateringIntervalDays: draft.seasonalWatering.summer,
-            wateringTrigger: draft.wateringTrigger.trimmingCharacters(in: .whitespacesAndNewlines),
-            fertilizingIntervalDays: draft.fertilizingInterval,
-            fertilizingNotes: draft.fertilizingNotes.trimmingCharacters(in: .whitespacesAndNewlines),
-            lightRequirement: draft.lightRequirement,
-            toxicityNote: draft.toxicityNote,
-            careNote: draft.careNote.trimmingCharacters(in: .whitespacesAndNewlines),
-            seasonalWatering: draft.seasonalWatering,
-            identificationConfidence: draft.confidence.rawValue
+            wateringIntervalDays: plan.seasonalWatering.summer,
+            wateringTrigger: wateringTrigger,
+            fertilizingIntervalDays: plan.fertilizingIntervalDaysGrowingSeason,
+            fertilizingNotes: plan.fertilizingNotes,
+            lightRequirement: plan.lightRequirement,
+            toxicityNote: plan.toxicityNote,
+            careNote: plan.careNote,
+            seasonalWatering: plan.seasonalWatering,
+            nextCareCheckDate: firstCheck,
+            identificationConfidence: plan.confidence.rawValue
         )
-
-        let lastWatered: Date?
-        switch lastWateredChoice {
-        case .unknown: lastWatered = nil
-        case .today: lastWatered = .now
-        case .anotherDate: lastWatered = lastWateredDate
-        }
-        plant.lastWatered = lastWatered
         modelContext.insert(plant)
-        if let lastWatered {
-            modelContext.insert(CareEvent(kind: .watering, date: lastWatered, plant: plant))
+        if let date = lastWatered {
+            plant.lastWatered = date
+            modelContext.insert(CareEvent(kind: .watering, date: date, plant: plant))
         }
-        plant.updateEstimatedCheck(settings: settings.snapshot)
 
         do {
             try modelContext.saveCareChanges()
-            await NotificationService.shared.scheduleSoilCheck(
-                for: plant,
-                settings: settings.snapshot
-            )
-            let status = await NotificationService.shared.authorizationStatus()
-            if isFirstPlant && status == .notDetermined {
-                notificationPrimerPlant = plant
-            } else {
-                dismiss()
-            }
         } catch {
             errorMessage = error.localizedDescription
+            return
         }
+        await NotificationService.shared.scheduleSoilCheck(for: plant, settings: settings.snapshot)
+        let status = await NotificationService.shared.authorizationStatus()
+        if isFirstPlant && status == .notDetermined {
+            firstPlant = plant
+        } else {
+            finish(plant)
+        }
+    }
+
+    private func finish(_ plant: Plant) {
+        let day = Calendar.current.isDateInToday(firstCheck) ? "today" : plant.nextCheckText
+        router.show("\(plant.displayName) added. First soil check \(day).")
+        dismiss()
     }
 }
 
+/// Explains reminders before iOS asks for permission.
 private struct NotificationPrimerView: View {
     @Environment(AppSettings.self) private var settings
     let plant: Plant
     let finished: () -> Void
     @State private var isRequesting = false
 
+    private var firstReminder: String {
+        let components = NotificationService.reminderComponents(
+            for: plant.nextCareCheckDate ?? .now, settings: settings.snapshot, now: .now
+        )
+        return (Calendar.current.date(from: components) ?? .now)
+            .formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+    }
+
     var body: some View {
-        NavigationStack {
+        ScrollView {
             VStack(spacing: 24) {
-                Spacer()
                 Image(systemName: "bell.badge.fill")
                     .font(.system(size: 64))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(BotanicalTheme.tint)
+                    .padding(.top, 48)
+                    .accessibilityHidden(true)
                 VStack(spacing: 8) {
-                    Text("Remember the next soil check")
+                    Text("Get reminders to check \(plant.displayName)?")
                         .font(.title2.bold())
-                    Text("Plants can remind you when it is time to check \(plant.commonName). It will never tell you to water without checking first.")
-                        .font(.subheadline)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("First reminder: \(firstReminder). Always check the soil before watering.")
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
-                Spacer()
-                Button {
-                    Task {
-                        isRequesting = true
-                        let granted = await NotificationService.shared.requestPermission()
-                        if granted {
-                            await NotificationService.shared.scheduleSoilCheck(
-                                for: plant,
-                                settings: settings.snapshot
-                            )
-                        }
-                        isRequesting = false
-                        finished()
-                    }
-                } label: {
+                .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(24)
+        }
+        .safeAreaBar(edge: .bottom) {
+            VStack(spacing: 4) {
+                Button { Task { await turnOn() } } label: {
                     if isRequesting {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
-                        Label("Enable Reminders", systemImage: "bell.fill")
-                            .frame(maxWidth: .infinity)
+                        Text("Turn On Reminders").fontWeight(.semibold).frame(maxWidth: .infinity)
                     }
                 }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .disabled(isRequesting)
-                Button("Not now", action: finished)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                .prominentAction()
+                Button(action: finished) {
+                    Text("Not Now")
+                        .fontWeight(.medium)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
             }
-            .padding(24)
-            .navigationTitle("Reminders")
-            .navigationBarTitleDisplayMode(.inline)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .disabled(isRequesting)
         }
+        .background(BotanicalTheme.background)
+    }
+
+    private func turnOn() async {
+        isRequesting = true
+        if await NotificationService.shared.requestPermission() {
+            await NotificationService.shared.scheduleSoilCheck(for: plant, settings: settings.snapshot)
+        }
+        finished()
     }
 }
 
-private struct PlantDraft {
-    var commonName: String
-    var scientificName: String
-    var confidence: IdentificationConfidence
-    var wateringTrigger: String
-    var seasonalWatering: SeasonalWatering
-    var fertilizingInterval: Int
-    var fertilizingNotes: String
-    var lightRequirement: String
-    var toxicityNote: String
-    var careNote: String
-
-    init(identification: PlantIdentification) {
-        commonName = identification.commonName
-        scientificName = identification.scientificName
-        confidence = identification.confidence
-        wateringTrigger = identification.wateringTrigger
-        seasonalWatering = identification.seasonalWatering
-        fertilizingInterval = identification.fertilizingIntervalDaysGrowingSeason
-        fertilizingNotes = identification.fertilizingNotes
-        lightRequirement = identification.lightRequirement
-        toxicityNote = identification.toxicityNote
-        careNote = identification.careNote
-    }
-
-}
-
-private enum AddPlantError: LocalizedError {
-    case unreadablePhoto
-
-    var errorDescription: String? {
-        "That photo could not be read. Try another image."
+private extension PlantIdentification {
+    var name: String {
+        commonName.isEmpty ? scientificName : commonName
     }
 }

@@ -7,24 +7,17 @@ struct ChatGPTSection: View {
     var body: some View {
         Section {
             if chat.connected {
-                Label(chat.email ?? "ChatGPT connected", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(BotanicalTheme.tint)
-                if let name = chat.modelName { LabeledContent("Last model", value: name) }
-                Link("Manage usage", destination: ChatGPT.usageURL)
-                Button("Reconnect ChatGPT") { signIn() }
-                Button("Disconnect ChatGPT", role: .destructive) {
-                    Task {
-                        error = nil
-                        do { try await chat.disconnect() }
-                        catch {
-                            self.error = chat.connected ? error.localizedDescription
-                                : "Signed out locally. Check connected apps in ChatGPT to revoke access."
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chat.email ?? "Signed in")
+                    Text("Using ChatGPT plan")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
+                .accessibilityElement(children: .combine)
+                Link("Manage usage", destination: ChatGPT.usageURL)
+                Button("Sign Out", role: .destructive, action: signOut)
             } else {
-                Button("Continue with ChatGPT") { signIn() }
-                    .foregroundStyle(.primary)
+                Button("Continue with ChatGPT", action: signIn)
             }
             if chat.busy { ProgressView() }
             if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
@@ -32,8 +25,8 @@ struct ChatGPTSection: View {
             Text("ChatGPT")
         } footer: {
             Text(chat.connected
-                 ? "Using ChatGPT plan for plant identification and watering photos. Check your usage in ChatGPT."
-                 : "Use an eligible ChatGPT plan to identify new plants and review watering photos. Sign-in is optional. The browser returns to this device at 127.0.0.1 and may show an HTTP warning.")
+                 ? "ChatGPT identifies new plants and checks watering photos for problems, then updates the care plan. The photos you add for this are sent to OpenAI."
+                 : "Optional. With an eligible plan, ChatGPT identifies new plants and checks watering photos for problems, then updates the care plan. Photos are sent to OpenAI only while you’re signed in. Your browser may show an HTTP warning when it returns to Plants. That’s expected.")
         }
         .disabled(chat.busy)
     }
@@ -44,6 +37,17 @@ struct ChatGPTSection: View {
             do { try await chat.connect() }
             catch ChatGPTBrowserError.cancelled {}
             catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func signOut() {
+        Task {
+            error = nil
+            do { try await chat.disconnect() }
+            catch {
+                self.error = chat.connected ? error.localizedDescription
+                    : "You’re signed out on this device. To remove access completely, check connected apps in ChatGPT."
+            }
         }
     }
 }

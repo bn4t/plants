@@ -1,33 +1,16 @@
 import SwiftData
 import SwiftUI
-import UIKit
-
-private enum PlantDetailSheet: Identifiable {
-    case checkSoil
-    case logCare
-    case edit
-
-    var id: Int {
-        switch self {
-        case .checkSoil: 0
-        case .logCare: 1
-        case .edit: 2
-        }
-    }
-}
 
 struct PlantDetailView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(AppSettings.self) private var settings
+    @Environment(AppRouter.self) private var router
 
     let plant: Plant
-    let namespace: Namespace.ID
 
-    @State private var presentedSheet: PlantDetailSheet?
-    @State private var undoReceipt: CareActionReceipt?
+    @State private var source: PhotoSource?
     @State private var showingDeleteConfirmation = false
     @State private var errorMessage: String?
     @State private var showsBarTitle = false
@@ -36,566 +19,283 @@ struct PlantDetailView: View {
         settings.recommendation(for: plant)
     }
 
-    private var heroHeight: CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? 470 : 380
+    private var photoHeight: CGFloat {
+        plant.photo == nil ? 220 : 360
     }
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 18) {
-                hero
-                careSummary
-                adaptivePlan
-                feeding
-                facts
-                PlantHistoryView(plant: plant)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentSurface()
-                    .padding(.horizontal, 16)
+            VStack(spacing: 16) {
+                photo
+                Group {
+                    name
+                    soilCheck
+                    latestPhotoCheck
+                    careGuide
+                    PlantHistoryCard(plant: plant)
+                }
+                .padding(.horizontal, 16)
             }
             .padding(.bottom, 24)
         }
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top >= heroHeight - 64
-        } action: { _, shouldShowTitle in
-            withAnimation(.easeInOut(duration: 0.15)) {
-                showsBarTitle = shouldShowTitle
-            }
+            geometry.contentOffset.y + geometry.contentInsets.top >= photoHeight
+        } action: { _, isPastPhoto in
+            withAnimation(.easeInOut(duration: 0.15)) { showsBarTitle = isPastPhoto }
         }
         .background(BotanicalTheme.background)
         .ignoresSafeArea(edges: .top)
-        .navigationTitle(plant.commonName)
+        .navigationTitle(plant.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text(plant.commonName)
+                Text(plant.displayName)
                     .font(.headline)
                     .lineLimit(1)
                     .opacity(showsBarTitle ? 1 : 0)
                     .accessibilityHidden(!showsBarTitle)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button {
-                        presentedSheet = .edit
-                    } label: {
-                        Label("Edit plant", systemImage: "pencil")
-                    }
-                    Button(role: .destructive) {
+                Menu("Plant options", systemImage: "ellipsis") {
+                    Button("Edit Plant", systemImage: "pencil") { router.sheet = .edit(plant.id) }
+                    Button("Delete Plant", systemImage: "trash", role: .destructive) {
                         showingDeleteConfirmation = true
-                    } label: {
-                        Label("Delete plant", systemImage: "trash")
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
                 }
-                .accessibilityLabel("Plant options")
             }
         }
         .safeAreaBar(edge: .bottom) {
-            VStack(spacing: 8) {
-                if let undoReceipt {
-                    CareToast(message: undoReceipt.message) {
-                        Task { await undo(undoReceipt) }
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
+            VStack(spacing: 0) {
+                CareToastView()
                 actionBar
             }
         }
-        .task(id: undoReceipt?.id) {
-            guard undoReceipt != nil else { return }
-            do {
-                try await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 15 : 8))
-            } catch {
-                return
-            }
-            withAnimation(reduceMotion ? nil : .snappy) {
-                undoReceipt = nil
-            }
-        }
-        .sheet(item: $presentedSheet) { sheet in
-            switch sheet {
-            case .checkSoil:
-                CareCheckSheet(plant: plant, onCompleted: showUndo)
-            case .logCare:
-                ManualCareSheet(plant: plant, onCompleted: showUndo)
-            case .edit:
-                PlantEditorSheet(plant: plant)
-            }
-        }
-        .alert("Delete \(plant.commonName)?", isPresented: $showingDeleteConfirmation) {
-            Button("Delete", role: .destructive) { deletePlant() }
+        .photoSource($source, onPick: setPhoto)
+        .alert("Delete \(plant.displayName)?", isPresented: $showingDeleteConfirmation) {
+            Button("Delete", role: .destructive, action: deletePlant)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its care history and reminder will also be removed.")
+            Text("This deletes its photos and care history too. You can’t undo it.")
         }
-        .alert("Something went wrong", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
+        .errorAlert("Something went wrong", message: $errorMessage)
     }
 
-    private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            PlantPhotoView(photoData: plant.photo, cornerRadius: 0)
-                .frame(height: heroHeight)
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.68)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-            VStack(alignment: .leading, spacing: 5) {
-                SeasonBadge(season: recommendation.season, compact: true, overMedia: true)
-                Text(plant.commonName.isEmpty ? "Unnamed plant" : plant.commonName)
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(.white)
-                if !plant.scientificName.isEmpty {
-                    Text(plant.scientificName)
-                        .font(.subheadline)
-                        .italic()
-                        .foregroundStyle(.white.opacity(0.8))
+    private var photo: some View {
+        PlantPhotoView(photoData: plant.photo, cornerRadius: 0)
+            .frame(height: photoHeight)
+            .overlay(alignment: .bottom) {
+                if plant.photo == nil {
+                    PhotoMenu(title: "Add Photo", source: $source)
+                        .buttonStyle(.glass)
+                        .padding(.bottom, 16)
                 }
             }
-            .padding(20)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(plant.commonName), \(plant.scientificName)")
     }
 
-    private var careSummary: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: "hand.tap.fill")
-                .font(.title2)
-                .foregroundStyle(BotanicalTheme.water)
-                .frame(width: 42, height: 42)
-                .background(BotanicalTheme.water.opacity(0.12), in: Circle())
-            VStack(alignment: .leading, spacing: 5) {
-                Text(plant.soilCheckGuidance)
-                    .font(.headline)
-                StatusPill(status: recommendation.status)
-                Text("The reminder is a prompt to check, not an instruction to water.")
-                    .font(.subheadline)
+    private var name: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(plant.displayName)
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            if !plant.scientificName.isEmpty {
+                Text(plant.scientificName)
+                    .font(.body.italic())
                     .foregroundStyle(.secondary)
             }
-            Spacer()
         }
-        .contentSurface()
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var adaptivePlan: some View {
-        let estimateLayout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-
+    private var soilCheck: some View {
+        let columns = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        let day = recommendation.status.relativeDay
         return VStack(alignment: .leading, spacing: 14) {
-            Label("Adaptive check plan", systemImage: "chart.line.uptrend.xyaxis")
-                .font(.headline)
-            SeasonStrip(current: recommendation.season, intervals: plant.seasonalWatering)
-            Divider()
-            estimateLayout {
-                Label("Current estimate", systemImage: "calendar")
-                if !dynamicTypeSize.isAccessibilitySize {
-                    Spacer()
+            columns {
+                fact("Next check", plant.nextCheckText, detail: day.prefix(1).uppercased() + day.dropFirst(),
+                     color: recommendation.status.isDue ? BotanicalTheme.attention : .secondary)
+                if let watered = plant.lastWatered {
+                    fact("Last watered", watered.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()),
+                         detail: Self.daysAgo(watered, from: settings.today))
+                } else {
+                    fact("Last watered", "Not logged yet", detail: nil)
                 }
-                Text("\(recommendation.predictedIntervalDays) days")
-                    .fontWeight(.semibold)
             }
-            .font(.subheadline)
-            Text("Soil check · \(recommendation.dueDate.formatted(date: .abbreviated, time: .omitted))")
-                .font(.subheadline.weight(.medium))
-            Text(recommendation.reason)
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Water only when")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(plant.drynessRule)
+                    .font(.title3.weight(.semibold))
+            }
+            .accessibilityElement(children: .combine)
+            Text(plant.checkOverrideAt == nil
+                 ? recommendation.reason
+                 : "Your last answer or photo moved this check. The usual rhythm is about every \(recommendation.predictedIntervalDays) days.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .contentSurface()
-        .padding(.horizontal, 16)
     }
 
-    @ViewBuilder
-    private var feeding: some View {
-        if plant.fertilizingIntervalDays > 0 {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("Feeding", systemImage: "leaf.fill")
-                        .font(.headline)
-                    Spacer()
-                    Label(plant.growthState.title, systemImage: plant.growthState.systemImage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                Text(feedingStatusText)
-                    .font(.subheadline.weight(.medium))
-                if !plant.fertilizingNotes.isEmpty {
-                    Text(plant.fertilizingNotes)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Only feed actively growing plants in moist potting mix. Follow the product label.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .contentSurface()
-            .padding(.horizontal, 16)
-        } else {
-            Label("Feeding reminders are off. Set an interval in Edit Plant.", systemImage: "leaf")
+    private func fact(_ title: String, _ value: String, detail: String?, color: Color = .secondary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .contentSurface()
-                .padding(.horizontal, 16)
+            Text(value)
+                .font(.headline)
+            if let detail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(color)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func daysAgo(_ date: Date, from today: Date) -> String {
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0
+        return switch days {
+        case ...0: "Today"
+        case 1: "Yesterday"
+        default: "\(days) days ago"
         }
     }
 
     @ViewBuilder
-    private var facts: some View {
-        if !plant.lightRequirement.isEmpty || !plant.toxicityNote.isEmpty || !plant.careNote.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Care notes")
-                    .font(.headline)
-                if !plant.lightRequirement.isEmpty {
-                    factRow("Light", value: lightDescription, systemImage: "sun.max")
+    private var latestPhotoCheck: some View {
+        if let event = plant.latestPhotoCheck, let note = event.observation {
+            Button { router.sheet = .history(plant.id) } label: {
+                HStack(alignment: .top, spacing: 14) {
+                    PlantPhotoView(photoData: event.photo, maxPixels: 256)
+                        .frame(width: 64, height: 64)
+                    VStack(alignment: .leading, spacing: 4) {
+                        CardTitle("Latest photo check")
+                        Text(note)
+                            .font(.subheadline)
+                        Text(event.date.formatted(date: .abbreviated, time: .omitted))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
                 }
-                if !plant.toxicityNote.isEmpty {
-                    factRow("Safety", value: plant.toxicityNote, systemImage: "pawprint")
-                }
-                if !plant.careNote.isEmpty {
-                    factRow("Tip", value: plant.careNote, systemImage: "sparkles")
-                }
+                .contentSurface()
+                .accessibilityElement(children: .combine)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentSurface()
-            .padding(.horizontal, 16)
+            .buttonStyle(.plain)
         }
+    }
+
+    private var careGuide: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            CardTitle("Care guide")
+            FactRow(title: "Light", value: LightLevel.title(for: plant.lightRequirement), systemImage: "sun.max")
+            FactRow(
+                title: "Pet safety", value: plant.toxicityNote.isEmpty ? "Not known" : plant.toxicityNote,
+                systemImage: "pawprint"
+            )
+            FactRow(title: "Feeding", value: feedingText, systemImage: "leaf.fill", color: BotanicalTheme.feeding)
+            if !plant.careNote.isEmpty {
+                FactRow(title: "Tip", value: plant.careNote, systemImage: "lightbulb")
+            }
+        }
+        .contentSurface()
+    }
+
+    private var feedingText: String {
+        if plant.fertilizingIntervalDays == 0 { return "No reminders" }
+        if plant.growthState == .resting { return "Paused while the plant rests" }
+        let schedule: String
+        if recommendation.fertilizerDue {
+            schedule = "Due with the next watering, if you see new growth"
+        } else {
+            let next = Calendar.current.date(
+                byAdding: .day, value: plant.fertilizingIntervalDays, to: plant.lastFertilized ?? .now
+            ) ?? .now
+            schedule = "Next from \(next.formatted(.dateTime.month(.abbreviated).day()))"
+        }
+        return plant.fertilizingNotes.isEmpty ? schedule : "\(schedule). \(plant.fertilizingNotes)"
     }
 
     private var actionBar: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 12))
-
-        return GlassEffectContainer(spacing: 12) {
-            layout {
-                Button {
-                    presentedSheet = .checkSoil
-                } label: {
-                    Label("Check Soil", systemImage: "hand.tap.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-
-                Button {
-                    presentedSheet = .logCare
-                } label: {
-                    Label("Log Care", systemImage: "square.and.pencil")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
+            ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Button { router.check([plant.id]) } label: {
+                Text("Check Soil").fontWeight(.semibold).frame(maxWidth: .infinity)
             }
+            .prominentAction()
+            Button { router.sheet = .logCare(plant.id) } label: {
+                Text("Log Past Care").fontWeight(.semibold).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
     }
 
-    private var feedingStatusText: String {
-        if !recommendation.fertilizerActive && plant.growthState == .resting {
-            "Paused while resting"
-        } else if recommendation.fertilizerDue {
-            recommendation.fertilizerActive
-                ? "Due at the next watering if you see new growth."
-                : "Winter pause · Confirm new growth when watering to feed."
-        } else if let last = plant.lastFertilized,
-                  let next = Calendar.current.date(byAdding: .day, value: plant.fertilizingIntervalDays, to: last) {
-            "Next feeding check from \(next.formatted(date: .abbreviated, time: .omitted))"
-        } else {
-            "Check at the next watering"
-        }
-    }
-
-    private var lightDescription: String {
-        switch plant.lightRequirement {
-        case "low": "Low light"
-        case "bright_indirect": "Bright indirect light"
-        case "direct_sun": "Direct sun"
-        default: "Medium light"
-        }
-    }
-
-    private func factRow(_ title: String, value: String, systemImage: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: systemImage)
-                .foregroundStyle(BotanicalTheme.tint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(value)
-                    .font(.subheadline)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func showUndo(_ receipt: CareActionReceipt) {
-        withAnimation(reduceMotion ? nil : .snappy) {
-            undoReceipt = receipt
-        }
-    }
-
-    private func undo(_ receipt: CareActionReceipt) async {
+    private func setPhoto(_ data: Data) {
+        plant.photo = data
         do {
-            try await PlantCareActions.undo(
-                receipt,
-                plant: plant,
-                settings: settings.snapshot,
-                context: modelContext
-            )
-            withAnimation(reduceMotion ? nil : .snappy) { undoReceipt = nil }
+            try modelContext.saveCareChanges()
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     private func deletePlant() {
-        let id = plant.id
-        modelContext.delete(plant)
+        dismiss()
         do {
-            try modelContext.saveCareChanges()
-            NotificationService.shared.cancel(for: id)
-            dismiss()
+            try PlantCareActions.delete(plant, context: modelContext)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 }
 
-private struct ManualCareSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    @Environment(AppSettings.self) private var settings
+/// The light values ChatGPT may return, in plain words.
+enum LightLevel: String, CaseIterable, Identifiable {
+    case unknown = ""
+    case low
+    case medium
+    case brightIndirect = "bright_indirect"
+    case directSun = "direct_sun"
 
-    let plant: Plant
-    let onCompleted: (CareActionReceipt) -> Void
+    var id: String { rawValue }
 
-    @State private var kind: CareEventKind = .watering
-    @State private var date = Date.now
-    @State private var soilIsMoist = false
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    NavigationLink {
-                        WateringView(plant: plant) { receipt in
-                            onCompleted(receipt)
-                            dismiss()
-                        }
-                    } label: {
-                        Label("Watered today", systemImage: "drop.fill")
-                            .foregroundStyle(BotanicalTheme.water)
-                    }
-                } footer: {
-                    Text("Add a progress photo or record feeding with today’s watering.")
-                }
-                Section("Add a past event") {
-                    Picker("Care type", selection: $kind) {
-                        Label("Watered", systemImage: "drop.fill").tag(CareEventKind.watering)
-                        Label("Fertilized", systemImage: "leaf.fill").tag(CareEventKind.fertilizing)
-                    }
-                    .pickerStyle(.segmented)
-                    DatePicker("Date", selection: $date, in: ...Date.now)
-                        // Inline calendar: the compact style's floating panel
-                        // overlaps the section below on iOS 26.
-                        .datePickerStyle(.graphical)
-                }
-                if kind == .fertilizing {
-                    Section {
-                        Toggle("Potting mix was moist", isOn: $soilIsMoist)
-                        Text("Fertilizer should not be applied to dry potting mix.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .navigationTitle("Log Care")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
-                        .disabled(isSaving || (kind == .fertilizing && !soilIsMoist))
-                }
-            }
-            .alert("Could not log care", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
+    var title: String {
+        switch self {
+        case .unknown: "Not known"
+        case .low: "Low light"
+        case .medium: "Medium light"
+        case .brightIndirect: "Bright light, no direct sun"
+        case .directSun: "Direct sun"
         }
     }
 
-    private func save() async {
-        guard !isSaving else { return }
-        isSaving = true
-        defer { isSaving = false }
-        do {
-            let receipt = try await PlantCareActions.logCare(
-                kind: kind,
-                for: plant,
-                date: date,
-                soilWasMoist: soilIsMoist,
-                settings: settings.snapshot,
-                context: modelContext
-            )
-            onCompleted(receipt)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+    static func title(for rawValue: String) -> String {
+        (LightLevel(rawValue: rawValue) ?? .unknown).title
     }
 }
 
-private struct PlantEditorSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    @Environment(AppSettings.self) private var settings
-
-    let plant: Plant
-
-    @State private var commonName: String
-    @State private var scientificName: String
-    @State private var trigger: String
-    @State private var seasonal: SeasonalWatering
-    @State private var fertilizerInterval: Int
-    @State private var fertilizerNotes: String
-    @State private var growthState: GrowthState
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-
-    init(plant: Plant) {
-        self.plant = plant
-        _commonName = State(initialValue: plant.commonName)
-        _scientificName = State(initialValue: plant.scientificName)
-        _trigger = State(initialValue: plant.wateringTrigger)
-        _seasonal = State(initialValue: plant.seasonalWatering)
-        _fertilizerInterval = State(initialValue: plant.fertilizingIntervalDays)
-        _fertilizerNotes = State(initialValue: plant.fertilizingNotes)
-        _growthState = State(initialValue: plant.growthState)
-    }
+struct PhotoMenu: View {
+    let title: String
+    @Binding var source: PhotoSource?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Identity") {
-                    TextField("Common name", text: $commonName)
-                    TextField("Scientific name", text: $scientificName)
-                        .textInputAutocapitalization(.never)
-                }
-                Section("Soil check") {
-                    TextField("When should the soil be watered?", text: $trigger, axis: .vertical)
-                    seasonalStepper("Spring", season: .spring)
-                    seasonalStepper("Summer", season: .summer)
-                    seasonalStepper("Autumn", season: .autumn)
-                    seasonalStepper("Winter", season: .winter)
-                    Text("These are starting check intervals. Observed watering cycles take priority.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Section("Feeding") {
-                    Stepper(
-                        fertilizerInterval == 0 ? "No reminders" : "Every \(fertilizerInterval) days",
-                        value: $fertilizerInterval,
-                        in: 0...120
-                    )
-                    Picker("Growth state", selection: $growthState) {
-                        ForEach(GrowthState.allCases) { state in
-                            Label(state.title, systemImage: state.systemImage).tag(state)
-                        }
-                    }
-                    TextField("Feeding notes", text: $fertilizerNotes, axis: .vertical)
-                }
+        Menu {
+            if PhotoSource.hasCamera {
+                Button("Take Photo", systemImage: "camera") { source = .camera }
             }
-            .navigationTitle("Edit plant")
-            .disabled(isSaving)
-            .interactiveDismissDisabled(isSaving)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
-                        .disabled(isSaving || commonName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                  || trigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .alert("Could not save changes", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
-        }
-    }
-
-    private func seasonalStepper(_ title: String, season: Season) -> some View {
-        let binding = Binding(
-            get: { seasonal.interval(for: season) },
-            set: { value in
-                switch season {
-                case .spring: seasonal.spring = value
-                case .summer: seasonal.summer = value
-                case .autumn: seasonal.autumn = value
-                case .winter: seasonal.winter = value
-                }
-            }
-        )
-        return Stepper(value: binding, in: 1...60) {
-            Label("\(title): \(binding.wrappedValue) days", systemImage: season.systemImage)
-        }
-    }
-
-    private func save() async {
-        guard !isSaving else { return }
-        isSaving = true
-        defer { isSaving = false }
-        plant.commonName = commonName.trimmingCharacters(in: .whitespacesAndNewlines)
-        plant.scientificName = scientificName.trimmingCharacters(in: .whitespacesAndNewlines)
-        plant.wateringTrigger = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
-        if plant.seasonalWatering != seasonal {
-            plant.seasonalWatering = seasonal
-            plant.updateEstimatedCheck(settings: settings.snapshot)
-        }
-        plant.fertilizingIntervalDays = fertilizerInterval
-        plant.fertilizingNotes = fertilizerNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-        plant.growthState = growthState
-
-        do {
-            try modelContext.saveCareChanges()
-            await NotificationService.shared.scheduleSoilCheck(
-                for: plant,
-                settings: settings.snapshot
-            )
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+            Button("Choose from Library", systemImage: "photo.on.rectangle") { source = .library }
+        } label: {
+            Label(title, systemImage: "camera")
         }
     }
 }

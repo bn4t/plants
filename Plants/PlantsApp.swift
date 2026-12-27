@@ -117,6 +117,7 @@ struct PlantsApp: App {
         WindowGroup {
             StoreHostView(store: store)
                 .environment(settings)
+                .environment(AppRouter.shared)
                 .preferredColorScheme(settings.appearance.colorScheme)
                 .tint(BotanicalTheme.tint)
         }

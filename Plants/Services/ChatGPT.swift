@@ -9,11 +9,18 @@ enum ChatGPTError: LocalizedError {
         case .identity: "Couldn’t verify your ChatGPT account. Please sign in again."
         case .callback: "The ChatGPT redirect was incomplete or didn’t match this sign-in. Please try again."
         case .permission: "Allow ChatGPT plan usage when signing in with an eligible account."
-        case .disconnected, .http(401): "Reconnect ChatGPT in Settings to continue."
+        case .disconnected, .http(401): "Sign in to ChatGPT again to continue."
         case .unavailable: "No image model is available for this account."
         case .response: "The photo didn’t return a complete assessment. Try again with a clearer photo."
         case .http(429): "ChatGPT usage limit reached. Check your usage or try later."
         case .http(let code): "ChatGPT couldn’t complete the request (HTTP \(code))."
+        }
+    }
+
+    var needsSignIn: Bool {
+        switch self {
+        case .identity, .permission, .disconnected, .http(401): true
+        default: false
         }
     }
 }
@@ -43,7 +50,6 @@ final class ChatGPT {
     private let browser = ChatGPTBrowser()
     private var session: Session?
     private(set) var busy = false
-    private(set) var modelName: String?
     var connected: Bool { session != nil }
     var email: String? { session?.email }
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -121,7 +127,6 @@ final class ChatGPT {
         guard session == nil || session?.subject == identity.sub else { throw ChatGPTError.identity }
         try save(Session(client: grant.client, subject: identity.sub, access: tokens.access_token, refresh: refresh,
                          email: identity.email, expiry: .now.addingTimeInterval(Double(tokens.expires_in))))
-        modelName = nil
     }
 
     static func permitted(_ scopes: String?) -> Bool {
@@ -135,7 +140,6 @@ final class ChatGPT {
         let previous = session
         try keychain.clear()
         session = nil
-        modelName = nil
         guard let previous else { return }
         _ = try await postForm("/oauth/revoke", ["client_id": previous.client, "token": previous.refresh,
                                                  "token_type_hint": "refresh_token"])
@@ -182,7 +186,7 @@ final class ChatGPT {
 
     private struct Models: Decodable {
         struct Model: Decodable {
-            let slug, display_name, visibility: String
+            let slug, visibility: String
             let input_modalities: [String]?
         }
         let models: [Model]
@@ -199,7 +203,6 @@ final class ChatGPT {
         guard let model = catalog.models.first(where: {
             $0.visibility == "list" && ($0.input_modalities?.contains("image") ?? true)
         }) else { throw ChatGPTError.unavailable }
-        modelName = model.display_name
         let request = try Self.photoRequest(token: token, model: model.slug, photo: photo, prompt: prompt, schema: schema)
         return try Self.completedText(await send(request))
     }

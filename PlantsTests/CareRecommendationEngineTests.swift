@@ -166,7 +166,7 @@ final class CareRecommendationEngineTests: XCTestCase {
         )
     }
 
-    func testReschedulingUsesNewLocalTimeBeforeDecidingWhetherTodayHasPassed() {
+    func testReminderUsesNewLocalTimeAndRepeatsWhenItsTimeHasPassed() {
         let settings = AppSettingsSnapshot(
             hemisphere: .northern, reminderHour: 14, reminderMinute: 30, hapticsEnabled: false
         )
@@ -174,9 +174,13 @@ final class CareRecommendationEngineTests: XCTestCase {
             for: date(2026, 6, 1, 9), settings: settings, now: date(2026, 6, 1, 12), calendar: zurichCalendar
         )
         XCTAssertEqual(movedLater, DateComponents(year: 2026, month: 6, day: 1, hour: 14, minute: 30))
-        XCTAssertNil(NotificationService.reminderComponents(
+        // A check that is already due keeps reminding: today if the time is still ahead, else tomorrow.
+        XCTAssertEqual(NotificationService.reminderComponents(
             for: date(2026, 6, 1, 18), settings: settings, now: date(2026, 6, 1, 15), calendar: zurichCalendar
-        ))
+        ), DateComponents(year: 2026, month: 6, day: 2, hour: 14, minute: 30))
+        XCTAssertEqual(NotificationService.reminderComponents(
+            for: date(2026, 5, 28), settings: settings, now: date(2026, 6, 1, 9), calendar: zurichCalendar
+        ), DateComponents(year: 2026, month: 6, day: 1, hour: 14, minute: 30))
     }
 
     func testNotificationUsesFirstValidTimeInSpringDSTGap() {
@@ -186,9 +190,9 @@ final class CareRecommendationEngineTests: XCTestCase {
         let trigger = NotificationService.reminderComponents(
             for: date(2026, 3, 29), settings: settings, now: date(2026, 3, 28), calendar: zurichCalendar
         )
-        XCTAssertEqual(trigger?.day, 29)
-        XCTAssertEqual(trigger?.hour, 3)
-        XCTAssertEqual(trigger?.minute, 0)
+        XCTAssertEqual(trigger.day, 29)
+        XCTAssertEqual(trigger.hour, 3)
+        XCTAssertEqual(trigger.minute, 0)
     }
 
     func testDisplayStatusUsesRelativeCopyForOneWeekThenShortDate() {

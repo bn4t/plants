@@ -1,10 +1,11 @@
 import Foundation
 
-/// Capture the inputs when the user requests analysis, before the network round trip.
+/// The care plan at the moment a watering photo goes to ChatGPT. Its suggestions only apply
+/// while the plan still looks like this.
 struct PhotoContext: Equatable {
     let id: UUID
     let name, species: String
-    let watered, fed, next, override: Date?
+    let watered, next, override: Date?
     let growth: GrowthState
     let season: Season
     let checkDays, feedDays: Int
@@ -12,24 +13,18 @@ struct PhotoContext: Equatable {
     let day: Date
 
     init(_ plant: Plant, settings: AppSettingsSnapshot, now: Date = .now, calendar: Calendar = .current) {
-        // Preview the new cycle before asking for changes. Saving this watering can
-        // replace the seasonal estimate with a shorter learned interval.
-        let input = plant.careInput()
-        let currentSeason = Season.current(for: now, hemisphere: settings.hemisphere, calendar: calendar)
-        let learned = CareRecommendationEngine.learnedInterval(
-            from: input.events + [CareEventSnapshot(kind: .watering, date: now)],
-            for: currentSeason, hemisphere: settings.hemisphere, calendar: calendar
+        let plan = CareRecommendationEngine.recommendation(
+            for: plant.careInput(), hemisphere: settings.hemisphere, calendar: calendar, now: now
         )
         id = plant.id
         name = plant.commonName
         species = plant.scientificName
         watered = plant.lastWatered
-        fed = plant.lastFertilized
         next = plant.nextCareCheckDate
         override = plant.checkOverrideAt
         growth = plant.growthState
-        season = currentSeason
-        checkDays = learned.interval ?? input.seasonalWatering.interval(for: currentSeason)
+        season = plan.season
+        checkDays = plan.predictedIntervalDays
         feedDays = plant.fertilizingIntervalDays
         baseline = plant.seasonalWatering
         day = calendar.startOfDay(for: now)
@@ -37,52 +32,87 @@ struct PhotoContext: Equatable {
 
     var prompt: String {
         """
-        The user has checked dry soil and is logging watering today. Plant label: \(name.prefix(100)), \(species.prefix(100)).
-        Season: \(season.rawValue). Growth setting: \(growth.rawValue). Current soil check estimate: \(checkDays) days.
-        Feeding interval when growing: \(feedDays) days (0 means disabled).
-        Describe only visible plant condition in one short sentence. Never infer soil moisture, nutrient deficiency,
-        a diagnosis or the need to feed from appearance alone. Do not give dosing or treatment instructions.
-        If unsure, unrelated, or unclear, use low confidence and zero for both intervals.
-        Return 0 to keep timing. Only if visible evidence warrants it, suggest an earlier soil check
-        within 25% of the estimate or lengthen the feeding interval by at most 14 days for stress.
-        Never enable disabled feeding or change resting plants' feeding. Explain the reason briefly in observation.
+        The user found this plant's soil dry and just watered it. Look for visible problems: yellowing, brown tips \
+        or edges, drooping, spots, pests, leggy growth, or damage.
+        Plant label: \(name.prefix(100)), \(species.prefix(100)). Season: \(season.rawValue). \
+        Growth setting: \(growth.rawValue).
+        Next soil check: in \(checkDays) days. Feeding interval when growing: \(feedDays) days (0 means disabled).
+
+        - observation: one short, plain sentence about what you see.
+        - condition: "issue" only for a visible problem, otherwise "healthy".
+        - advice: one short sentence with the safest next step for an issue, or an empty string. Name causes as \
+        possibilities. Never claim to know how wet the soil is. Give no doses, products, or treatments.
+        - checkDays: 0 to keep the next check. Only for visible evidence, up to 25% sooner for signs of thirst or \
+        heat stress, or up to 25% later for signs of too much water.
+        - feedDays: 0 to keep the interval, or up to 14 days longer when the plant looks stressed. Never shorten it, \
+        enable disabled feeding, or change it for a resting plant.
+        - confidence: "low", with 0 for both numbers, when the photo is unclear or does not show this plant.
         """
     }
 }
 
+/// What ChatGPT saw in a watering photo, with only the plan changes that are safe to apply.
 struct PhotoAdjustment {
     let context: PhotoContext
-    let summary: String
+    let finding: String
+    let advice: String?
+    let hasIssue: Bool
     let checkDays: Int?
     let feedDays: Int?
+
+    var note: String {
+        [finding, advice].compactMap(\.self).joined(separator: " ")
+    }
 
     static var schema: [String: Any] {
         ["type": "object", "additionalProperties": false,
          "properties": ["observation": ["type": "string"],
+                        "condition": ["type": "string", "enum": ["healthy", "issue"]] as [String: Any],
+                        "advice": ["type": "string"],
                         "confidence": ["type": "string", "enum": ["low", "medium", "high"]] as [String: Any],
                         "checkDays": ["type": "integer"], "feedDays": ["type": "integer"]] as [String: Any],
-         "required": ["observation", "confidence", "checkDays", "feedDays"]]
+         "required": ["observation", "condition", "advice", "confidence", "checkDays", "feedDays"]]
     }
 
     init(json: String, context: PhotoContext) throws {
         struct Assessment: Decodable {
-            let observation: String
+            enum Condition: String, Decodable { case healthy, issue }
+            let observation, advice: String
+            let condition: Condition
             let confidence: IdentificationConfidence
             let checkDays, feedDays: Int
         }
-        guard let suggestion = try? JSONDecoder().decode(Assessment.self, from: Data(json.utf8)),
-              suggestion.confidence != .low else { throw ChatGPTError.response }
-        let text = suggestion.observation.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...500).contains(text.count) else { throw ChatGPTError.response }
+        guard let result = try? JSONDecoder().decode(Assessment.self, from: Data(json.utf8)) else {
+            throw ChatGPTError.response
+        }
+        guard result.confidence != .low else { throw PhotoAdjustmentError.unclear }
+        let finding = result.observation.trimmingCharacters(in: .whitespacesAndNewlines)
+        let advice = result.advice.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...500).contains(finding.count), advice.count <= 500 else { throw ChatGPTError.response }
+
         self.context = context
-        summary = text
-        let earliest = context.checkDays - context.checkDays / 4
-        checkDays = (earliest..<context.checkDays).contains(suggestion.checkDays) ? suggestion.checkDays : nil
-        feedDays = context.growth != .resting && context.feedDays > 0 && suggestion.feedDays > context.feedDays
-            && suggestion.feedDays <= min(120, context.feedDays + 14) ? suggestion.feedDays : nil
+        self.finding = finding
+        hasIssue = result.condition == .issue
+        self.advice = hasIssue && !advice.isEmpty ? advice : nil
+
+        let margin = context.checkDays / 4
+        let allowedChecks = (context.checkDays - margin)...(context.checkDays + margin)
+        checkDays = hasIssue && result.checkDays != context.checkDays && allowedChecks.contains(result.checkDays)
+            ? result.checkDays : nil
+        feedDays = hasIssue && context.growth != .resting && context.feedDays > 0
+            && result.feedDays > context.feedDays && result.feedDays <= min(120, context.feedDays + 14)
+            ? result.feedDays : nil
     }
 
     func matches(_ plant: Plant, settings: AppSettingsSnapshot, now: Date, calendar: Calendar) -> Bool {
         context == PhotoContext(plant, settings: settings, now: now, calendar: calendar)
+    }
+}
+
+enum PhotoAdjustmentError: LocalizedError {
+    case unclear
+
+    var errorDescription: String? {
+        "ChatGPT couldn’t judge this photo. Try a closer one in good light."
     }
 }

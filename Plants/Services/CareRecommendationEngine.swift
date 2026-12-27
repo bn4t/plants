@@ -38,9 +38,9 @@ enum CareRecommendationEngine {
         )
         let reason: String
         if let learnedInterval = learned.interval {
-            reason = "Based on \(learned.count) recent watering cycles in \(season.displayName.lowercased()). Current pattern: about every \(learnedInterval) days. Your room and pot matter more than the calendar."
+            reason = "You water this plant about every \(learnedInterval) days in \(season.displayName.lowercased()), so that is when Plants asks you to check."
         } else {
-            reason = "Starting with the \(season.displayName.lowercased()) species baseline. Each soil check will make this timing more personal."
+            reason = "About every \(predicted) days is typical in \(season.displayName.lowercased()). After a few waterings, the timing follows your plant."
         }
 
         return CareRecommendation(

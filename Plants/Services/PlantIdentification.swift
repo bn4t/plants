@@ -52,16 +52,16 @@ struct PlantIdentification: Codable, Equatable, Sendable {
         scientificName: "",
         commonName: "",
         confidence: .low,
-        wateringTrigger: "Water when the potting mix reaches the species-appropriate dryness",
+        wateringTrigger: Plant.defaultWateringTrigger,
         wateringIntervalSpring: 7,
         wateringIntervalSummer: 7,
         wateringIntervalAutumn: 7,
         wateringIntervalWinter: 7,
         fertilizingIntervalDaysGrowingSeason: 0,
         fertilizingNotes: "Feed only while actively growing and follow the product label",
-        lightRequirement: "medium",
+        lightRequirement: "",
         toxicityNote: "",
-        careNote: "Check the potting mix before every watering"
+        careNote: ""
     )
 }
 
@@ -139,7 +139,7 @@ extension PlantIdentification {
 
         Requirements:
         - Prefer species-level identification. Use low confidence if the image is unclear or not a plant.
-        - watering_trigger must say what dryness to look or feel for before watering.
+        - watering_trigger is one short sentence that starts with "Water when" and names the dryness to feel for.
         - Fertilizer guidance applies only during active growth and must say to follow the product label.
         - Never advise fertilizing dry potting mix.
         - Keep toxicity and general care notes to one sentence each.

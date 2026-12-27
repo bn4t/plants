@@ -16,21 +16,6 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
 
     private var modelContainer: ModelContainer?
 
-    /// Plant tapped open from a notification before the UI subscribed to
-    /// `plantNotificationOpened`; consumed by the shell once it appears.
-    private(set) var pendingOpenedPlantID: UUID?
-    private var pendingReceipt: CareActionReceipt?
-
-    func consumePendingReceipt() -> CareActionReceipt? {
-        defer { pendingReceipt = nil }
-        return pendingReceipt
-    }
-
-    func consumePendingOpenedPlantID() -> UUID? {
-        defer { pendingOpenedPlantID = nil }
-        return pendingOpenedPlantID
-    }
-
     func configureAtLaunch(modelContainer: ModelContainer?) {
         if let modelContainer {
             self.modelContainer = modelContainer
@@ -40,17 +25,17 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
 
         let dry = UNNotificationAction(
             identifier: Self.dryAndWateredAction,
-            title: "Dry, watered",
+            title: CareCheckOutcome.dryAndWatered.title,
             options: [.foreground]
         )
         let damp = UNNotificationAction(
             identifier: Self.stillDampAction,
-            title: "Still damp",
+            title: CareCheckOutcome.stillDamp.title,
             options: [.foreground]
         )
         let tomorrow = UNNotificationAction(
             identifier: Self.remindTomorrowAction,
-            title: "Remind tomorrow",
+            title: CareCheckOutcome.remindTomorrow.title,
             options: [.foreground]
         )
         center.setNotificationCategories([
@@ -91,11 +76,11 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
     ) async -> Bool {
         let id = Self.notificationIdentifier(for: plant.id)
         let center = UNUserNotificationCenter.current()
-        guard let dueDate = plant.nextCareCheckDate,
-              let components = Self.reminderComponents(for: dueDate, settings: settings, now: now) else {
+        guard let dueDate = plant.nextCareCheckDate else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return true
         }
+        let components = Self.reminderComponents(for: dueDate, settings: settings, now: now)
 
         let name = plant.commonName.isEmpty ? "your plant" : plant.commonName
         let content = UNMutableNotificationContent()
@@ -122,21 +107,27 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
             for: plant.careInput(), hemisphere: settings.hemisphere, now: date
         )
         guard plan.fertilizerDue else { return plant.soilCheckGuidance }
-        return "Check for new growth before feeding. Open Plants to log it with watering. " + plant.soilCheckGuidance
+        let rule = plant.soilCheckGuidance
+        return rule + (rule.hasSuffix(".") ? "" : ".") + " Feeding is due too if you see new growth."
     }
 
+    /// A check that is already due reminds again at the next reminder time instead of going silent.
     nonisolated static func reminderComponents(
         for dueDate: Date,
         settings: AppSettingsSnapshot,
         now: Date,
         calendar: Calendar = .current
-    ) -> DateComponents? {
-        let reminder = CareRecommendationEngine.reminderDate(
-            addingDays: 0, to: dueDate, hour: settings.reminderHour,
-            minute: settings.reminderMinute, calendar: calendar
+    ) -> DateComponents {
+        func reminder(_ days: Int, after date: Date) -> Date {
+            CareRecommendationEngine.reminderDate(
+                addingDays: days, to: date, hour: settings.reminderHour,
+                minute: settings.reminderMinute, calendar: calendar
+            )
+        }
+        let upcoming = [reminder(0, after: dueDate), reminder(0, after: now)].first { $0 > now }
+        return calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute], from: upcoming ?? reminder(1, after: now)
         )
-        guard reminder > now else { return nil }
-        return calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder)
     }
 
     @discardableResult
@@ -207,14 +198,7 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
         case Self.remindTomorrowAction:
             await apply(.remindTomorrow, to: plantID)
         case UNNotificationDefaultActionIdentifier:
-            // A cold-start tap can land before the shell subscribes —
-            // buffer the target so it is applied once the UI is ready.
-            pendingOpenedPlantID = plantID
-            NotificationCenter.default.post(
-                name: .plantNotificationOpened,
-                object: nil,
-                userInfo: ["plantId": plantID]
-            )
+            open(plantID)
         case UNNotificationDismissActionIdentifier:
             break
         default:
@@ -222,31 +206,45 @@ final class NotificationService: NSObject, @preconcurrency UNUserNotificationCen
         }
     }
 
+    /// Starts with the tapped plant, then offers the others that are due.
+    private func open(_ plantID: UUID) {
+        let due = duePlantIDs()
+        if due.contains(plantID) {
+            AppRouter.shared.openFromReminder(
+                CareCheckSession(plantIDs: [plantID] + due.filter { $0 != plantID })
+            )
+        } else {
+            AppRouter.shared.openPlantFromReminder(plantID)
+        }
+    }
+
     private func apply(_ outcome: CareCheckOutcome, to plantID: UUID) async {
-        guard let modelContainer else { return }
-        let context = modelContainer.mainContext
-        let descriptor = FetchDescriptor<Plant>(predicate: #Predicate<Plant> { $0.id == plantID })
-        guard let plant = try? context.fetch(descriptor).first else { return }
+        guard let context = modelContainer?.mainContext, let plant = context.plant(plantID) else { return }
+        guard duePlantIDs().contains(plantID) else { return open(plantID) }
         let settings = AppSettings().snapshot
-        guard CareRecommendationEngine.recommendation(
-            for: plant.careInput(), hemisphere: settings.hemisphere
-        ).status.isDue else { return }
         guard let receipt = try? await PlantCareActions.apply(
-            outcome,
-            to: plant,
-            settings: settings,
-            context: context
-        ) else { return }
-        pendingReceipt = receipt
-        NotificationCenter.default.post(name: .plantCareActionCompleted, object: nil)
+            outcome, to: plant, settings: settings, context: context
+        ) else { return open(plantID) }
+
+        if outcome == .dryAndWatered {
+            AppRouter.shared.openFromReminder(CareCheckSession(
+                plantIDs: [plantID] + duePlantIDs(),
+                watering: WateringSession(plant: plant, receipt: receipt, settings: settings)
+            ))
+        } else {
+            AppRouter.shared.show(receipt.message) {
+                try await PlantCareActions.undo(receipt, plant: plant, settings: settings, context: context)
+            }
+        }
+    }
+
+    private func duePlantIDs() -> [UUID] {
+        let settings = AppSettings()
+        let plants = (try? modelContainer?.mainContext.fetch(FetchDescriptor<Plant>())) ?? []
+        return settings.duePlants(in: plants).map(\.id)
     }
 
     nonisolated static func notificationIdentifier(for plantID: UUID) -> String {
         "\(plantID.uuidString)-soil-check"
     }
-}
-
-extension Notification.Name {
-    static let plantNotificationOpened = Notification.Name("plantNotificationOpened")
-    static let plantCareActionCompleted = Notification.Name("plantCareActionCompleted")
 }
